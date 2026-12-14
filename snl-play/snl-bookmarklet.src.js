@@ -89,7 +89,7 @@
     panel.appendChild(count);
 
     const row = el('div', { class: 'row' });
-    const createBtn = el('button', { id: 'snl-create' }, 'Create temp list');
+    const createBtn = el('button', { id: 'snl-create' }, 'Create List');
     const reloadBtn = el('button', { class: 'secondary', id: 'snl-reload' }, 'Reload JSON');
     row.appendChild(createBtn);
     row.appendChild(reloadBtn);
@@ -104,6 +104,7 @@
     let data = null;
     let watched = null;
     let watchedPromise = null;
+    let watchedState = 'idle'; // idle | loading | ready
 
     async function fetchWatchedSet() {
       // Test override (harness ?watched=...) wins.
@@ -119,18 +120,23 @@
 
     function refreshWatched(force) {
       if (force) watchedPromise = null;
-      if (String(flagSel.value) !== 'not-watched') { watched = null; updateCount(); return Promise.resolve(null); }
+      if (String(flagSel.value) !== 'not-watched') { watched = null; watchedState = 'idle'; updateCount(); return Promise.resolve(null); }
       if (!watchedPromise) {
+        watchedState = 'loading';
         setStatus(status, 'Reading YouTube watch history…');
+        updateCount();
         watchedPromise = fetchWatchedSet().then(result => {
           watched = result;
+          watchedState = 'ready';
           const h = result.historyError ? ' (history: ' + result.historyError + ')' : '';
-          setStatus(status, 'Watch history: ' + result.set.size + ' videos' + h, result.set.size ? 'ok' : '');
+          setStatus(status, 'Watched (>80%): ' + result.set.size + ' videos' + h, result.set.size ? 'ok' : '');
           updateCount();
           return result;
         }).catch(e => {
           watchedPromise = null;
+          watchedState = 'idle';
           setStatus(status, 'Watch history failed: ' + (e && e.message ? e.message : e), 'error');
+          updateCount();
           return null;
         });
       }
@@ -165,6 +171,13 @@
     function updateCount() {
       const r = currentResult();
       if (!r) return;
+      // While history is still loading, never show a provisional count:
+      // it would flip unpredictably once the watched set arrives.
+      if (String(flagSel.value) === 'not-watched' && watchedState === 'loading') {
+        count.textContent = 'Matching: … (reading watch history)';
+        count.className = 'status';
+        return;
+      }
       const extra = r.watchedApplied ? ' · ' + r.watchedInSelection + ' watched excluded' : '';
       count.textContent = 'Matching: ' + r.count + ' of ' + r.total + ' videos' + extra;
       count.className = 'status' + (r.count ? ' ok' : '');
@@ -189,6 +202,7 @@
         flagSel.value = 'all';
         watchedPromise = null;
         watched = null;
+        watchedState = 'idle';
         updateCount();
         setStatus(status, 'Loaded ' + data.total + ' videos.', 'ok');
       } catch (e) {
@@ -203,11 +217,27 @@
       const r = currentResult();
       if (!r) { setStatus(status, 'Load the JSON first.', 'error'); return; }
       const newWin = window.open('about:blank', '_blank');
+      // Immediately explain the blank tab: creation (especially for
+      // large selections) takes a while, and this tab is navigated to
+      // the finished playlist when done. Text is updated with progress.
+      let progressEl = null;
+      const setProgress = text => {
+        try { if (progressEl) progressEl.textContent = text; } catch (e) { /* ignore */ }
+      };
+      if (newWin) {
+        try {
+          newWin.document.title = 'Creating playlist…';
+          progressEl = newWin.document.createElement('div');
+          progressEl.textContent = 'Creating playlist… this tab will open the finished list.';
+          progressEl.style.cssText = 'font:16px Arial,sans-serif;margin:40px;color:#202124';
+          newWin.document.body.appendChild(progressEl);
+        } catch (e) { progressEl = null; }
+      }
       setStatus(status, 'Building playlist…');
       const w = await refreshWatched(false);
       const final = currentResult();
       if (!final.count) {
-        if (newWin) newWin.close();
+        setProgress('No videos match those filters. You can close this tab.');
         setStatus(status, 'No videos match those filters.', 'error');
         return;
       }
@@ -223,12 +253,21 @@
       // on YouTube and cannot be named, so every list — whatever its
       // size — is created the same way: one named real playlist.
       setStatus(status, 'Creating playlist "' + title + '" with ' + final.count + ' videos on YouTube…');
+      setProgress('Creating playlist "' + title + '" with ' + final.count + ' videos…');
+      const onProgress = p => {
+        let text;
+        if (p.added) text = 'Creating playlist "' + title + '": added ' + p.added + ' of ' + p.total + ' videos…';
+        else if (p.cleared) text = 'Creating playlist "' + title + '": emptied ' + p.cleared + ' previous videos…';
+        else text = 'Creating playlist "' + title + '" with ' + p.total + ' videos…';
+        setProgress(text);
+        setStatus(status, text);
+      };
       const onYouTube = location.origin === 'https://www.youtube.com';
       let res;
       if (onYouTube && typeof C.createRealPlaylist === 'function') {
-        res = await C.createRealPlaylist(title, description, final.ids);
+        res = await C.createRealPlaylist(title, description, final.ids, onProgress);
       } else if (typeof C.createPlaylistViaBridge === 'function') {
-        res = await C.createPlaylistViaBridge(title, description, final.ids, 300000);
+        res = await C.createPlaylistViaBridge(title, description, final.ids, 300000, onProgress);
       } else {
         res = { ok: false, playlistId: null, added: 0, cleared: 0, descriptionSet: false, error: 'playlist creation unavailable (reload the helper page)' };
       }
@@ -252,7 +291,7 @@
           'error');
         return;
       }
-      if (newWin) newWin.close();
+      setProgress('Playlist creation failed: ' + (res.error || 'unknown error') + '. You can close this tab.');
       setStatus(status,
         'Playlist creation failed: ' + (res.error || 'unknown error') +
         '. No list was opened — every list is created as one named playlist.',

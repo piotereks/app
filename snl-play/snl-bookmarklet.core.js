@@ -5,6 +5,8 @@
 
   const HISTORY_ENDPOINT = 'https://www.youtube.com/youtubei/v1/browse';
   const MAX_HISTORY_PAGES = 60;
+  // A clip counts as watched only when over this percent was actually played.
+  const WATCHED_THRESHOLD_PERCENT = 80;
 
   function str(v) { return v === null || v === undefined ? '' : String(v); }
 
@@ -165,9 +167,17 @@
     return m ? m[1] : null;
   }
 
+  function resumePercentFromStyle(style) {
+    const m = /width:\s*([\d.]+)%/.exec(str(style));
+    return m ? parseFloat(m[1]) : null;
+  }
+
   function collectFromDom(set) {
     const overlays = document.querySelectorAll('ytd-thumbnail-overlay-resume-playback-renderer');
     for (const overlay of overlays) {
+      const progressEl = overlay.querySelector('#progress, .ytThumbnailOverlayProgressBarHost');
+      const pct = progressEl ? resumePercentFromStyle(progressEl.getAttribute('style')) : null;
+      if (pct === null || pct <= WATCHED_THRESHOLD_PERCENT) continue;
       const host = overlay.closest('ytd-video-renderer, ytd-grid-video-renderer, ytd-compact-video-renderer, ytd-rich-item-renderer, ytd-playlist-video-renderer') || overlay.parentElement;
       if (!host) continue;
       const link = host.querySelector('a[href*="watch?v="]');
@@ -177,32 +187,57 @@
     return overlays.length;
   }
 
-  function walkForHistory(node, ids, continuations, depth) {
-    if (!node || depth > 60) return;
+  // Watched percent (0..100) carried by a history item, if any: current
+  // lockup view models use thumbnailOverlayProgressBarViewModel.startPercent;
+  // legacy renderers use thumbnailOverlayResumePlaybackRenderer.percentWatched (0..1).
+  function findProgressPercent(node, depth) {
+    if (!node || typeof node !== 'object' || depth > 40) return null;
     if (Array.isArray(node)) {
-      for (const v of node) walkForHistory(v, ids, continuations, depth + 1);
-      return;
+      for (const v of node) { const r = findProgressPercent(v, depth + 1); if (r !== null) return r; }
+      return null;
     }
-    if (typeof node !== 'object') return;
+    const bar = node.thumbnailOverlayProgressBarViewModel;
+    if (bar && typeof bar.startPercent === 'number') return bar.startPercent;
+    const resume = node.thumbnailOverlayResumePlaybackRenderer;
+    if (resume && typeof resume.percentWatched === 'number') return resume.percentWatched * 100;
+    for (const v of Object.values(node)) { const r = findProgressPercent(v, depth + 1); if (r !== null) return r; }
+    return null;
+  }
+
+  function extractWatchedFromHistory(node, percents, continuations, depth) {
+    if (!node || typeof node !== 'object' || depth > 60) return;
+    if (Array.isArray(node)) { for (const v of node) extractWatchedFromHistory(v, percents, continuations, depth + 1); return; }
+    if (typeof node.contentId === 'string' && node.contentType && /VIDEO/.test(node.contentType)) {
+      const pct = findProgressPercent(node, 0);
+      if (pct !== null) percents.set(node.contentId, Math.max(percents.get(node.contentId) || 0, pct));
+    }
+    if (node.continuationCommand && typeof node.continuationCommand.token === 'string') continuations.push(node.continuationCommand.token);
     for (const [key, value] of Object.entries(node)) {
       if (/Renderer$/.test(key) && value && typeof value.videoId === 'string') {
-        ids.add(value.videoId);
+        const pct = findProgressPercent(value, 0);
+        if (pct !== null) percents.set(value.videoId, Math.max(percents.get(value.videoId) || 0, pct));
         continue;
       }
-      if (key === 'continuation' && typeof value === 'string' && value.length > 20) {
-        continuations.push(value);
-        continue;
-      }
-      walkForHistory(value, ids, continuations, depth + 1);
+      if (key === 'continuation' && typeof value === 'string' && value.length > 20) { continuations.push(value); continue; }
+      extractWatchedFromHistory(value, percents, continuations, depth + 1);
     }
   }
 
-  async function fetchHistoryPage(body, apiKey, version) {
+  function watchedIdsFromHistoryJson(json, thresholdPercent) {
+    const percents = new Map(), continuations = [];
+    extractWatchedFromHistory(json, percents, continuations, 0);
+    const limit = thresholdPercent === undefined ? WATCHED_THRESHOLD_PERCENT : thresholdPercent;
+    const out = new Set();
+    for (const [id, pct] of percents) if (pct > limit) out.add(id);
+    return out;
+  }
+
+  async function fetchHistoryPage(body, apiKey, version, extraHeaders) {
     const url = `${HISTORY_ENDPOINT}?key=${encodeURIComponent(apiKey)}&prettyPrint=false`;
     const res = await fetch(url, {
       method: 'POST',
       credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...(extraHeaders || {}) },
       body: JSON.stringify({
         context: {
           client: { hl: 'en', gl: 'US', clientName: 'WEB', clientVersion: version },
@@ -220,22 +255,38 @@
     const apiKey = cfg.get('INNERTUBE_API_KEY');
     const version = cfg.get('INNERTUBE_CLIENT_VERSION') || '2.20250101.00.00';
     if (!apiKey) return { pages: 0, error: 'no Innertube API key' };
+    // Without the SAPISIDHASH Authorization header FEhistory answers as
+    // logged-out with an empty page — auth is mandatory here.
+    const sapisid = readCookie('SAPISID') || readCookie('__Secure-3PAPISID');
+    if (!sapisid) return { pages: 0, error: 'Not logged in to YouTube (no SAPISID cookie)' };
+    const origin = (globalThis.location && globalThis.location.origin) || 'https://www.youtube.com';
+    const auth = await sapisidHash(sapisid, origin);
+    const extraHeaders = {
+      Authorization: auth.header,
+      'X-Origin': origin,
+      'X-Goog-AuthUser': String(cfg.get('SESSION_INDEX') || '0'),
+    };
 
+    const percents = new Map();
     let body = { browseId: 'FEhistory' };
     let pages = 0;
+    const applyPercents = () => {
+      for (const [id, pct] of percents) if (pct > WATCHED_THRESHOLD_PERCENT) set.add(id);
+    };
     try {
       while (pages < MAX_HISTORY_PAGES) {
-        const json = await fetchHistoryPage(body, apiKey, version);
+        const json = await fetchHistoryPage(body, apiKey, version, extraHeaders);
         pages++;
-        const ids = new Set(), continuations = [];
-        walkForHistory(json, ids, continuations, 0);
-        for (const id of ids) set.add(id);
+        const continuations = [];
+        extractWatchedFromHistory(json, percents, continuations, 0);
         const next = continuations.find(Boolean);
         if (!next) break;
         body = { continuation: next };
       }
+      applyPercents();
       return { pages, error: null };
     } catch (e) {
+      applyPercents();
       return { pages, error: e && e.message ? e.message : String(e) };
     }
   }
@@ -277,7 +328,7 @@
      the description is set to the exact selection criteria, then the
      selection is added in batches. Must run on youtube.com, logged in.
      Never throws. */
-  async function createRealPlaylist(title, description, ids) {
+  async function createRealPlaylist(title, description, ids, onProgress) {
     const cfg = globalThis.ytcfg;
     const get = k => { try { return cfg && typeof cfg.get === 'function' ? cfg.get(k) : null; } catch (e) { return null; } };
     const apiKey = get('INNERTUBE_API_KEY');
@@ -396,6 +447,7 @@
     const list = (ids || []).filter(Boolean);
     if (!list.length) return { ok: false, playlistId: null, added: 0, cleared: 0, descriptionSet: false, error: 'No videos to add' };
     const descText = description || '';
+    const notify = p => { try { if (typeof onProgress === 'function') onProgress(p); } catch (e) { /* ignore */ } };
     let playlistId = null, added = 0, cleared = 0, descriptionSet = false;
     try {
       // Reuse the one fixed list: stored id first (verified by header
@@ -420,6 +472,7 @@
           cleared += actions.length;
         }
       } catch (e) { /* best-effort emptying; adding proceeds */ }
+      notify({ added: 0, total: list.length, cleared });
       if (!descriptionSet) {
         try {
           await post('browse/edit_playlist', { ...ctx, playlistId, actions: [{ action: 'ACTION_SET_PLAYLIST_DESCRIPTION', playlistDescription: descText }] });
@@ -432,6 +485,7 @@
         const actions = list.slice(i, i + 50).map(id => ({ addedVideoId: id, action: 'ACTION_ADD_VIDEO' }));
         await post('browse/edit_playlist', { ...ctx, playlistId, actions });
         added += actions.length;
+        notify({ added, total: list.length, cleared });
       }
       return { ok: true, playlistId, added, cleared, descriptionSet, error: null };
     } catch (e) {
@@ -459,7 +513,7 @@
           reply({ type: 'snl:watchedResult', requestId: d.requestId, ids: [], error: err && err.message ? err.message : String(err) });
         }
       } else if (d.type === 'snl:createPlaylist') {
-        const r = await createRealPlaylist(d.title, d.description, d.ids);
+        const r = await createRealPlaylist(d.title, d.description, d.ids, p => reply({ type: 'snl:playlistProgress', requestId: d.requestId, added: p.added, total: p.total, cleared: p.cleared }));
         reply({ type: 'snl:playlistResult', requestId: d.requestId, ok: r.ok, playlistId: r.playlistId, added: r.added, cleared: r.cleared || 0, descriptionSet: !!r.descriptionSet, error: r.error });
       }
     });
@@ -467,7 +521,7 @@
     return api;
   }
 
-  function bridgeRequest(payload, timeoutMs) {
+  function bridgeRequest(payload, timeoutMs, onProgress) {
     return new Promise((resolve, reject) => {
       const opener = typeof window !== 'undefined' ? window.opener : null;
       if (!opener || opener === window) { resolve(null); return; }
@@ -477,6 +531,10 @@
         if (e.source !== opener) return;
         const d = e.data;
         if (!d || d.requestId !== requestId) return;
+        if (d.type === 'snl:playlistProgress') {
+          try { if (typeof onProgress === 'function') onProgress(d); } catch (err) { /* ignore */ }
+          return;
+        }
         finish(() => resolve(d));
       };
       const timer = setTimeout(() => finish(() => reject(new Error('YouTube bridge timed out — is the YouTube tab still open?'))), timeoutMs || 90000);
@@ -506,9 +564,9 @@
     }
   }
 
-  async function createPlaylistViaBridge(title, description, ids, timeoutMs) {
+  async function createPlaylistViaBridge(title, description, ids, timeoutMs, onProgress) {
     try {
-      const r = await bridgeRequest({ type: 'snl:createPlaylist', title, description, ids }, timeoutMs);
+      const r = await bridgeRequest({ type: 'snl:createPlaylist', title, description, ids }, timeoutMs, onProgress);
       if (r && r.type === 'snl:playlistResult') return r;
       return { ok: false, playlistId: null, added: 0, cleared: 0, descriptionSet: false, error: 'bridge unavailable (open the panel via the bookmarklet on YouTube)' };
     } catch (e) {
@@ -528,6 +586,7 @@
     str, numbersIn, seasonsOf, episodesOf, isCompilation, isUnknownSeason, isUnknownEpisode,
     matchesSeason, matchesEpisode, playlistUrl, filterVideos, optionsFor, episodeOptionsFor,
     makeTitle, selectionTitle, selectionDescription, idFromHref, getWatchedSet, loadData,
+    WATCHED_THRESHOLD_PERCENT, resumePercentFromStyle, watchedIdsFromHistoryJson,
     readCookie, sapisidHash, createRealPlaylist,
     installBridge, getWatchedViaBridge, createPlaylistViaBridge,
   };
