@@ -1,0 +1,434 @@
+/* SNL bookmarklet core. Plain IIFE: works in a browser <script> and in Node
+   via dynamic import (side effect installs globalThis.SNLBookmarklet). */
+(function () {
+  'use strict';
+
+  const HISTORY_ENDPOINT = 'https://www.youtube.com/youtubei/v1/browse';
+  const MAX_HISTORY_PAGES = 60;
+
+  function str(v) { return v === null || v === undefined ? '' : String(v); }
+
+  function numbersIn(value) {
+    const s = str(value);
+    if (/compilation|unknown/i.test(s)) return [];
+    const out = [];
+    // Handles "1", "S43E18; S44E14", "1; 2", "S1E1; S1E5" etc.
+    const epMatches = s.matchAll(/S\s*(\d+)\s*E\s*(\d+)/gi);
+    for (const m of epMatches) out.push(+m[2]);
+    if (out.length) return [...new Set(out)];
+    for (const part of s.split(';')) {
+      const n = part.trim().match(/^(\d+)$/);
+      if (n) out.push(+n[1]);
+    }
+    return [...new Set(out)];
+  }
+
+  function seasonsOf(row) { return numbersIn(row.season); }
+  function episodesOf(row) { return numbersIn(row.episode); }
+  function isCompilation(row) {
+    return /compilation/i.test(str(row.season)) || /compilation/i.test(str(row.episode));
+  }
+  function isUnknownSeason(row) {
+    return !str(row.season) || /unknown/i.test(str(row.season));
+  }
+  function isUnknownEpisode(row) {
+    return !str(row.episode) || /unknown/i.test(str(row.episode));
+  }
+
+  function matchesSeason(row, sel) {
+    const s = str(sel).toLowerCase();
+    if (!s || s === 'all') return true;
+    if (s === 'compilation') return isCompilation(row);
+    if (s === 'unknown') return isUnknownSeason(row);
+    const want = +s;
+    if (!Number.isFinite(want)) return false;
+    return seasonsOf(row).includes(want);
+  }
+
+  function matchesEpisode(row, sel, seasonSel) {
+    const s = str(sel).toLowerCase();
+    if (!s || s === 'all') return true;
+    if (s === 'compilation') return isCompilation(row) || String(seasonSel).toLowerCase() === 'compilation';
+    if (s === 'unknown') return isUnknownEpisode(row) && !isCompilation(row);
+    const want = +s;
+    if (!Number.isFinite(want)) return false;
+    // Episode numbers repeat every season; honour a concrete season selection too.
+    const season = str(seasonSel).toLowerCase();
+    if (season && season !== 'all' && season !== 'compilation' && season !== 'unknown') {
+      const ws = +season;
+      const pairs = str(row.episode).matchAll(/S\s*(\d+)\s*E\s*(\d+)/gi);
+      const found = [...pairs].some(m => +m[1] === ws && +m[2] === want);
+      if (found) return true;
+      // Plain numeric episode: only accept when the row's single season matches.
+      const ss = seasonsOf(row);
+      return episodesOf(row).includes(want) && (ss.length === 0 || ss.includes(ws));
+    }
+    return episodesOf(row).includes(want);
+  }
+
+  function playlistUrl(ids) {
+    return 'https://www.youtube.com/watch_videos?video_ids=' + ids.join(',');
+  }
+
+  function filterVideos(data, opts) {
+    const o = opts || {};
+    const rows = (data && data.videos) || [];
+    const watchedSet = o.watchedSet instanceof Set ? o.watchedSet : new Set();
+    const useWatched = String(o.flag || 'all').toLowerCase() === 'not-watched';
+
+    const selected = rows.filter(row =>
+      matchesSeason(row, o.season) &&
+      matchesEpisode(row, o.episode, o.season) &&
+      (!useWatched || !watchedSet.has(row.id))
+    );
+    const ids = selected.map(r => r.id);
+    return {
+      rows: selected,
+      total: rows.length,
+      count: ids.length,
+      ids,
+      // One whole list: every matching id in a single watch_videos URL.
+      urls: ids.length ? [playlistUrl(ids)] : [],
+      watchedApplied: useWatched,
+      watchedInSelection: useWatched ? rows.filter(r =>
+        matchesSeason(r, o.season) && matchesEpisode(r, o.episode, o.season) && watchedSet.has(r.id)
+      ).length : 0,
+    };
+  }
+
+  /* Episode choices that really occur for the given season selection.
+     Every returned value (and compilation/unknown flags) is backed by at
+     least one row matching season+episode, so no nonexistent combination
+     can be offered. */
+  function episodeOptionsFor(data, seasonSel) {
+    const rows = (data && data.videos) || [];
+    const cands = new Set();
+    for (const row of rows) for (const n of episodesOf(row)) cands.add(n);
+    const episodes = [...cands]
+      .filter(n => rows.some(r => matchesSeason(r, seasonSel) && matchesEpisode(r, String(n), seasonSel)))
+      .sort((a, b) => a - b);
+    return {
+      episodes,
+      compilation: rows.some(r => matchesSeason(r, seasonSel) && matchesEpisode(r, 'compilation', seasonSel)),
+      unknown: rows.some(r => matchesSeason(r, seasonSel) && matchesEpisode(r, 'unknown', seasonSel)),
+    };
+  }
+
+  function optionsFor(data) {
+    const seasons = new Set(), episodes = new Set();
+    for (const row of (data && data.videos) || []) {
+      for (const n of seasonsOf(row)) seasons.add(n);
+      for (const n of episodesOf(row)) episodes.add(n);
+    }
+    return {
+      seasons: [...seasons].sort((a, b) => a - b),
+      episodes: [...episodes].sort((a, b) => a - b),
+    };
+  }
+
+  function makeTitle(phrase, date) {
+    const d = date || new Date();
+    const pad = n => String(n).padStart(2, '0');
+    const p = (str(phrase).trim().replace(/\s+/g, '_').replace(/[^\w-]/g, '') || 'snl');
+    return `tmp_${p}_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}`;
+  }
+
+  /* Playlist name derived from the selection criteria, e.g.
+     tmp_S1_E1_20261214_1507, tmp_S40_allepisodes_notwatched_20261214_1507. */
+  function selectionTitle(seasonSel, episodeSel, flagSel, date) {
+    const s = str(seasonSel).toLowerCase();
+    const e = str(episodeSel).toLowerCase();
+    const seasonPart = /^\d+$/.test(s) ? 'S' + (+s)
+      : (s === 'compilation' ? 'compilations' : s === 'unknown' ? 'unknownseason' : 'allseasons');
+    const epPart = /^\d+$/.test(e) ? 'E' + (+e)
+      : (e === 'compilation' ? 'compilations' : e === 'unknown' ? 'unknownE' : 'allepisodes');
+    const flagPart = str(flagSel).toLowerCase() === 'not-watched' ? '_notwatched' : '';
+    return makeTitle(`${seasonPart}_${epPart}${flagPart}`, date);
+  }
+
+  function idFromHref(href) {
+    const m = str(href).match(/[?&]v=([a-zA-Z0-9_-]{11})/);
+    return m ? m[1] : null;
+  }
+
+  function collectFromDom(set) {
+    const overlays = document.querySelectorAll('ytd-thumbnail-overlay-resume-playback-renderer');
+    for (const overlay of overlays) {
+      const host = overlay.closest('ytd-video-renderer, ytd-grid-video-renderer, ytd-compact-video-renderer, ytd-rich-item-renderer, ytd-playlist-video-renderer') || overlay.parentElement;
+      if (!host) continue;
+      const link = host.querySelector('a[href*="watch?v="]');
+      const id = link && idFromHref(link.getAttribute('href'));
+      if (id) set.add(id);
+    }
+    return overlays.length;
+  }
+
+  function walkForHistory(node, ids, continuations, depth) {
+    if (!node || depth > 60) return;
+    if (Array.isArray(node)) {
+      for (const v of node) walkForHistory(v, ids, continuations, depth + 1);
+      return;
+    }
+    if (typeof node !== 'object') return;
+    for (const [key, value] of Object.entries(node)) {
+      if (/Renderer$/.test(key) && value && typeof value.videoId === 'string') {
+        ids.add(value.videoId);
+        continue;
+      }
+      if (key === 'continuation' && typeof value === 'string' && value.length > 20) {
+        continuations.push(value);
+        continue;
+      }
+      walkForHistory(value, ids, continuations, depth + 1);
+    }
+  }
+
+  async function fetchHistoryPage(body, apiKey, version) {
+    const url = `${HISTORY_ENDPOINT}?key=${encodeURIComponent(apiKey)}&prettyPrint=false`;
+    const res = await fetch(url, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        context: {
+          client: { hl: 'en', gl: 'US', clientName: 'WEB', clientVersion: version },
+        },
+        ...body,
+      }),
+    });
+    if (!res.ok) throw new Error('history request failed: ' + res.status);
+    return res.json();
+  }
+
+  async function collectFromHistory(set) {
+    const cfg = globalThis.ytcfg;
+    if (!cfg || typeof cfg.get !== 'function') return { pages: 0, error: 'ytcfg unavailable' };
+    const apiKey = cfg.get('INNERTUBE_API_KEY');
+    const version = cfg.get('INNERTUBE_CLIENT_VERSION') || '2.20250101.00.00';
+    if (!apiKey) return { pages: 0, error: 'no Innertube API key' };
+
+    let body = { browseId: 'FEhistory' };
+    let pages = 0;
+    try {
+      while (pages < MAX_HISTORY_PAGES) {
+        const json = await fetchHistoryPage(body, apiKey, version);
+        pages++;
+        const ids = new Set(), continuations = [];
+        walkForHistory(json, ids, continuations, 0);
+        for (const id of ids) set.add(id);
+        const next = continuations.find(Boolean);
+        if (!next) break;
+        body = { continuation: next };
+      }
+      return { pages, error: null };
+    } catch (e) {
+      return { pages, error: e && e.message ? e.message : String(e) };
+    }
+  }
+
+  async function getWatchedSet() {
+    const override = globalThis.__SNL_WATCHED_IDS__;
+    if (override instanceof Set) return { set: new Set(override), source: 'override' };
+    if (Array.isArray(override)) return { set: new Set(override), source: 'override' };
+
+    const set = new Set();
+    let domOverlays = 0;
+    try { if (typeof document !== 'undefined') domOverlays = collectFromDom(set); } catch (e) { /* ignore */ }
+    const hist = await collectFromHistory(set);
+    return { set, domOverlays, historyPages: hist.pages, historyError: hist.error, source: 'youtube' };
+  }
+
+  function readCookie(name) {
+    let jar = '';
+    try { if (typeof document !== 'undefined' && document.cookie) jar = document.cookie; } catch (e) { /* ignore */ }
+    if (!jar && globalThis.document && globalThis.document.cookie) jar = globalThis.document.cookie;
+    for (const part of String(jar).split(';')) {
+      const i = part.indexOf('=');
+      if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim();
+    }
+    return '';
+  }
+
+  async function sapisidHash(sapisid, origin, tsOverride) {
+    const ts = tsOverride === undefined ? Math.floor(Date.now() / 1000) : tsOverride;
+    const data = new TextEncoder().encode(`${ts} ${sapisid} ${origin}`);
+    const buf = await globalThis.crypto.subtle.digest('SHA-1', data);
+    const hex = [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+    return { ts, header: `SAPISIDHASH ${ts}_${hex}` };
+  }
+
+  /* Creates one real playlist with ALL ids. The list is created empty,
+     then emptied of anything YouTube seeded into it, then filled with
+     the selection in batches — final contents are exactly the selection.
+     Must run on a youtube.com page while logged in. Never throws. */
+  async function createRealPlaylist(title, ids) {
+    const cfg = globalThis.ytcfg;
+    const get = k => { try { return cfg && typeof cfg.get === 'function' ? cfg.get(k) : null; } catch (e) { return null; } };
+    const apiKey = get('INNERTUBE_API_KEY');
+    const version = get('INNERTUBE_CLIENT_VERSION') || '2.20250101.00.00';
+    if (!apiKey) return { ok: false, playlistId: null, added: 0, cleared: 0, error: 'INNERTUBE_API_KEY unavailable (not on a YouTube page?)' };
+    const origin = (globalThis.location && globalThis.location.origin) || 'https://www.youtube.com';
+    const sapisid = readCookie('SAPISID') || readCookie('__Secure-3PAPISID');
+    if (!sapisid) return { ok: false, playlistId: null, added: 0, cleared: 0, error: 'Not logged in to YouTube (no SAPISID cookie). Log in, then click the bookmarklet again.' };
+    const auth = await sapisidHash(sapisid, origin);
+    const headers = {
+      'Content-Type': 'application/json',
+      Authorization: auth.header,
+      'X-Origin': origin,
+      'X-Goog-AuthUser': String(get('SESSION_INDEX') || '0'),
+    };
+    const visitor = get('VISITOR_DATA');
+    const ctx = {
+      context: {
+        client: {
+          hl: 'en', gl: 'US', clientName: 'WEB', clientVersion: version, platform: 'DESKTOP',
+          ...(visitor ? { visitorData: visitor } : {}),
+        },
+      },
+    };
+    const post = async (name, body) => {
+      const res = await fetch(`https://www.youtube.com/youtubei/v1/${name}?key=${encodeURIComponent(apiKey)}&prettyPrint=false`, {
+        method: 'POST', credentials: 'same-origin', headers, body: JSON.stringify(body),
+      });
+      let json = null;
+      try { json = await res.json(); } catch (e) { /* ignore */ }
+      if (!res.ok || (json && json.error)) {
+        const m = json && json.error ? (json.error.message || ('API error ' + json.error.code)) : ('HTTP ' + res.status);
+        throw new Error(m);
+      }
+      return json || {};
+    };
+    const listPlaylistVideoIds = async pid => {
+      const found = new Set();
+      let continuation = null;
+      for (let page = 0; page < 20; page++) {
+        const body = continuation ? { ...ctx, continuation } : { ...ctx, browseId: 'VL' + pid };
+        const json = await post('browse', body);
+        const conts = [];
+        walkForHistory(json, found, conts, 0);
+        continuation = conts.find(Boolean) || null;
+        if (!continuation) break;
+      }
+      return [...found];
+    };
+    const list = (ids || []).filter(Boolean);
+    if (!list.length) return { ok: false, playlistId: null, added: 0, cleared: 0, error: 'No videos to add' };
+    let playlistId = null, added = 0, cleared = 0;
+    try {
+      const created = await post('playlist/create', { ...ctx, title });
+      playlistId = created.playlistId || null;
+      if (!playlistId) throw new Error('playlist/create returned no playlistId');
+      // Empty the whole list before adding anything: remove whatever
+      // YouTube seeded into the new playlist (normally nothing).
+      try {
+        const existing = await listPlaylistVideoIds(playlistId);
+        for (let i = 0; i < existing.length; i += 50) {
+          const batch = existing.slice(i, i + 50);
+          await post('playlist/remove_videos', { ...ctx, playlistId, videoIds: batch });
+          cleared += batch.length;
+        }
+      } catch (e) { /* best-effort emptying; adding proceeds */ }
+      for (let i = 0; i < list.length; i += 50) {
+        const batch = list.slice(i, i + 50);
+        await post('playlist/add', { ...ctx, playlistId, videoIds: batch });
+        added += batch.length;
+      }
+      return { ok: true, playlistId, added, cleared, error: null };
+    } catch (e) {
+      return { ok: false, playlistId, added, cleared, error: e && e.message ? e.message : String(e) };
+    }
+  }
+
+  /* Bridge installed by the bookmarklet on the YouTube tab. The helper
+     panel (localhost origin) asks it for watch history and playlist
+     creation; both need the youtube.com origin. */
+  function installBridge(helperOrigin) {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return null;
+    if (globalThis.__SNL_BRIDGE__) return globalThis.__SNL_BRIDGE__;
+    const api = { helperOrigin: helperOrigin || null };
+    window.addEventListener('message', async e => {
+      if (api.helperOrigin && e.origin !== api.helperOrigin) return;
+      const d = e.data;
+      if (!d || typeof d !== 'object') return;
+      const reply = m => { try { e.source.postMessage(m, e.origin); } catch (err) { /* ignore */ } };
+      if (d.type === 'snl:getWatched') {
+        try {
+          const r = await getWatchedSet();
+          reply({ type: 'snl:watchedResult', requestId: d.requestId, ids: [...r.set], error: r.historyError || null });
+        } catch (err) {
+          reply({ type: 'snl:watchedResult', requestId: d.requestId, ids: [], error: err && err.message ? err.message : String(err) });
+        }
+      } else if (d.type === 'snl:createPlaylist') {
+        const r = await createRealPlaylist(d.title, d.ids);
+        reply({ type: 'snl:playlistResult', requestId: d.requestId, ok: r.ok, playlistId: r.playlistId, added: r.added, cleared: r.cleared || 0, error: r.error });
+      }
+    });
+    globalThis.__SNL_BRIDGE__ = api;
+    return api;
+  }
+
+  function bridgeRequest(payload, timeoutMs) {
+    return new Promise((resolve, reject) => {
+      const opener = typeof window !== 'undefined' ? window.opener : null;
+      if (!opener || opener === window) { resolve(null); return; }
+      const requestId = 'snl-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+      let done = false;
+      const onMsg = e => {
+        if (e.source !== opener) return;
+        const d = e.data;
+        if (!d || d.requestId !== requestId) return;
+        finish(() => resolve(d));
+      };
+      const timer = setTimeout(() => finish(() => reject(new Error('YouTube bridge timed out — is the YouTube tab still open?'))), timeoutMs || 90000);
+      const finish = fn => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        window.removeEventListener('message', onMsg);
+        fn();
+      };
+      window.addEventListener('message', onMsg);
+      try {
+        opener.postMessage({ ...payload, requestId }, '*');
+      } catch (err) {
+        finish(() => reject(err));
+      }
+    });
+  }
+
+  async function getWatchedViaBridge(timeoutMs) {
+    try {
+      const r = await bridgeRequest({ type: 'snl:getWatched' }, timeoutMs);
+      if (r && r.type === 'snl:watchedResult') return { ids: r.ids || [], error: r.error || null };
+      return { ids: [], error: 'bridge unavailable (open the panel via the bookmarklet on YouTube)' };
+    } catch (e) {
+      return { ids: [], error: e && e.message ? e.message : String(e) };
+    }
+  }
+
+  async function createPlaylistViaBridge(title, ids, timeoutMs) {
+    try {
+      const r = await bridgeRequest({ type: 'snl:createPlaylist', title, ids }, timeoutMs);
+      if (r && r.type === 'snl:playlistResult') return r;
+      return { ok: false, playlistId: null, added: 0, error: 'bridge unavailable (open the panel via the bookmarklet on YouTube)' };
+    } catch (e) {
+      return { ok: false, playlistId: null, added: 0, error: e && e.message ? e.message : String(e) };
+    }
+  }
+
+  async function loadData(url) {
+    const res = await fetch(url, { cache: 'no-store' });
+    if (!res.ok) throw new Error('JSON request failed: ' + res.status + ' ' + res.statusText);
+    const data = await res.json();
+    if (!data || !Array.isArray(data.videos)) throw new Error('JSON has no videos array');
+    return data;
+  }
+
+  globalThis.SNLBookmarklet = {
+    str, numbersIn, seasonsOf, episodesOf, isCompilation, isUnknownSeason, isUnknownEpisode,
+    matchesSeason, matchesEpisode, playlistUrl, filterVideos, optionsFor, episodeOptionsFor,
+    makeTitle, selectionTitle, idFromHref, getWatchedSet, loadData,
+    readCookie, sapisidHash, createRealPlaylist,
+    installBridge, getWatchedViaBridge, createPlaylistViaBridge,
+  };
+})();
