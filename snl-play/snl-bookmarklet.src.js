@@ -52,6 +52,10 @@
     return sel;
   }
 
+  // innerHTML is a Trusted Types sink on some pages (e.g. youtube.com);
+  // clear children nodes instead.
+  function clearEl(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+
   function setStatus(target, msg, kind) {
     // Callers pass the status element itself (not the panel).
     target.textContent = msg;
@@ -150,7 +154,7 @@
       if (!data) return;
       const keep = reset ? 'all' : (episodeSel.value || 'all');
       const es = C.episodeOptionsFor(data, seasonSel.value);
-      episodeSel.innerHTML = '';
+      clearEl(episodeSel);
       episodeSel.appendChild(el('option', { value: 'all' }, 'episode (all)'));
       for (const n of es.episodes) episodeSel.appendChild(el('option', { value: String(n) }, String(n)));
       if (es.compilation) episodeSel.appendChild(el('option', { value: 'compilation' }, 'compilation'));
@@ -175,7 +179,7 @@
         data = await C.loadData(url);
         const opts = C.optionsFor(data);
         const keepSeason = seasonSel.value;
-        seasonSel.innerHTML = '';
+        clearEl(seasonSel);
         for (const n of opts.seasons) seasonSel.appendChild(el('option', { value: String(n) }, String(n)));
         seasonSel.appendChild(el('option', { value: 'compilation' }, 'compilation'));
         // No 'all seasons' option. No 'unknown' season either: it matches
@@ -210,17 +214,21 @@
       const title = typeof C.selectionTitle === 'function'
         ? C.selectionTitle(seasonSel.value, episodeSel.value, flagSel.value)
         : C.makeTitle('snl');
-      resultLink.innerHTML = '';
+      clearEl(resultLink);
       // The created list must carry a name derived from the selection
       // criteria. Temp (watch_videos) lists are always "Untitled List"
-      // on YouTube and cannot be named, so create a real playlist via
-      // the bridge (YouTube tab, needs login there) for every size.
-      // The untitled temp URL is only a fallback when that is
-      // unavailable and everything fits within YouTube's 50 cap.
+      // on YouTube and cannot be named, so every list — whatever its
+      // size — is created the same way: one named real playlist.
       setStatus(status, 'Creating playlist "' + title + '" with ' + final.count + ' videos on YouTube…');
-      const res = typeof C.createPlaylistViaBridge === 'function'
-        ? await C.createPlaylistViaBridge(title, final.ids, 300000)
-        : { ok: false, playlistId: null, added: 0, error: 'bridge unavailable (reload the helper page)' };
+      const onYouTube = location.origin === 'https://www.youtube.com';
+      let res;
+      if (onYouTube && typeof C.createRealPlaylist === 'function') {
+        res = await C.createRealPlaylist(title, final.ids);
+      } else if (typeof C.createPlaylistViaBridge === 'function') {
+        res = await C.createPlaylistViaBridge(title, final.ids, 300000);
+      } else {
+        res = { ok: false, playlistId: null, added: 0, cleared: 0, error: 'playlist creation unavailable (reload the helper page)' };
+      }
       const plUrl = res.playlistId ? 'https://www.youtube.com/playlist?list=' + res.playlistId : null;
       if (res.ok && plUrl) {
         if (newWin) newWin.location.href = plUrl;
@@ -240,20 +248,10 @@
           'error');
         return;
       }
-      if (final.count <= 50) {
-        if (newWin) newWin.location.href = final.urls[0];
-        resultLink.appendChild(el('a', { href: final.urls[0], target: '_blank', rel: 'noopener' },
-          'Open temp list (' + final.count + ' videos)'));
-        setStatus(status,
-          'Named playlist unavailable (' + (res.error || 'bridge unavailable') + '). ' +
-          'Opened untitled temp list with ' + final.count + ' videos — rename it to "' + title + '" in YouTube.',
-          'error');
-        return;
-      }
       if (newWin) newWin.close();
       setStatus(status,
         'Playlist creation failed: ' + (res.error || 'unknown error') +
-        '. Over 50 videos need a named playlist, so no temp list was opened.',
+        '. No list was opened — every list is created as one named playlist.',
         'error');
     }
 

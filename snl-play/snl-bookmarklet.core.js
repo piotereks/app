@@ -298,18 +298,33 @@
       }
       return json || {};
     };
-    const listPlaylistVideoIds = async pid => {
-      const found = new Set();
+    const collectPlaylistPairs = (node, pairs, seen, continuations, depth) => {
+      if (!node || depth > 60) return;
+      if (Array.isArray(node)) { for (const v of node) collectPlaylistPairs(v, pairs, seen, continuations, depth + 1); return; }
+      if (typeof node !== 'object') return;
+      for (const [key, value] of Object.entries(node)) {
+        if (key === 'playlistVideoRenderer' && value && typeof value.videoId === 'string') {
+          const setVideoId = typeof value.setVideoId === 'string' ? value.setVideoId : null;
+          const dedupeKey = setVideoId || value.videoId;
+          if (!seen.has(dedupeKey)) { seen.add(dedupeKey); pairs.push({ videoId: value.videoId, setVideoId }); }
+          continue;
+        }
+        if (key === 'continuation' && typeof value === 'string' && value.length > 20) { continuations.push(value); continue; }
+        collectPlaylistPairs(value, pairs, seen, continuations, depth + 1);
+      }
+    };
+    const listPlaylistItems = async pid => {
+      const pairs = [], seen = new Set();
       let continuation = null;
       for (let page = 0; page < 20; page++) {
         const body = continuation ? { ...ctx, continuation } : { ...ctx, browseId: 'VL' + pid };
         const json = await post('browse', body);
         const conts = [];
-        walkForHistory(json, found, conts, 0);
+        collectPlaylistPairs(json, pairs, seen, conts, 0);
         continuation = conts.find(Boolean) || null;
         if (!continuation) break;
       }
-      return [...found];
+      return pairs;
     };
     const list = (ids || []).filter(Boolean);
     if (!list.length) return { ok: false, playlistId: null, added: 0, cleared: 0, error: 'No videos to add' };
@@ -321,17 +336,20 @@
       // Empty the whole list before adding anything: remove whatever
       // YouTube seeded into the new playlist (normally nothing).
       try {
-        const existing = await listPlaylistVideoIds(playlistId);
-        for (let i = 0; i < existing.length; i += 50) {
-          const batch = existing.slice(i, i + 50);
-          await post('playlist/remove_videos', { ...ctx, playlistId, videoIds: batch });
-          cleared += batch.length;
+        const existing = await listPlaylistItems(playlistId);
+        const removable = existing.filter(p => p.setVideoId);
+        for (let i = 0; i < removable.length; i += 50) {
+          const actions = removable.slice(i, i + 50).map(p => ({ setVideoId: p.setVideoId, action: 'ACTION_REMOVE_VIDEO' }));
+          await post('browse/edit_playlist', { ...ctx, playlistId, actions });
+          cleared += actions.length;
         }
       } catch (e) { /* best-effort emptying; adding proceeds */ }
+      // Add via browse/edit_playlist actions (the endpoint the YouTube
+      // web UI itself uses; there is no playlist/add route in innertube).
       for (let i = 0; i < list.length; i += 50) {
-        const batch = list.slice(i, i + 50);
-        await post('playlist/add', { ...ctx, playlistId, videoIds: batch });
-        added += batch.length;
+        const actions = list.slice(i, i + 50).map(id => ({ addedVideoId: id, action: 'ACTION_ADD_VIDEO' }));
+        await post('browse/edit_playlist', { ...ctx, playlistId, actions });
+        added += actions.length;
       }
       return { ok: true, playlistId, added, cleared, error: null };
     } catch (e) {
