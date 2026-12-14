@@ -149,6 +149,20 @@ globalThis.SNL_DATA_URL="https://piotereks.top/snl-play/data/snl_vids_improved.j
     return makeTitle(`${seasonPart}_${epPart}${flagPart}`, date);
   }
 
+  /* Exact selection criteria recorded as the playlist description, e.g.
+     "SNL videos | season 1 | episode 1 | flag: all (default) | 4 videos | 2026-12-14 15:07". */
+  function selectionDescription(seasonSel, episodeSel, flagSel, count, date) {
+    const s = str(seasonSel).toLowerCase();
+    const e = str(episodeSel).toLowerCase();
+    const seasonPart = /^\d+$/.test(s) ? 'season ' + (+s) : 'season: ' + (s || 'unknown');
+    const epPart = /^\d+$/.test(e) ? 'episode ' + (+e) : 'episode: ' + (e || 'unknown');
+    const flagPart = str(flagSel).toLowerCase() === 'not-watched' ? 'not watched' : 'all (default)';
+    const d = date || new Date();
+    const pad = n => String(n).padStart(2, '0');
+    const when = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    return `SNL videos | ${seasonPart} | ${epPart} | flag: ${flagPart} | ${count} videos | ${when}`;
+  }
+
   function idFromHref(href) {
     const m = str(href).match(/[?&]v=([a-zA-Z0-9_-]{11})/);
     return m ? m[1] : null;
@@ -260,19 +274,21 @@ globalThis.SNL_DATA_URL="https://piotereks.top/snl-play/data/snl_vids_improved.j
     return { ts, header: `SAPISIDHASH ${ts}_${hex}` };
   }
 
-  /* Creates one real playlist with ALL ids. The list is created empty,
-     then emptied of anything YouTube seeded into it, then filled with
-     the selection in batches — final contents are exactly the selection.
-     Must run on a youtube.com page while logged in. Never throws. */
-  async function createRealPlaylist(title, ids) {
+  /* Maintains the one fixed real playlist (always the same list, title
+     given by the caller — "SNL Current Queue"): reuses it when it
+     exists, otherwise creates it. Existing contents are emptied first,
+     the description is set to the exact selection criteria, then the
+     selection is added in batches. Must run on youtube.com, logged in.
+     Never throws. */
+  async function createRealPlaylist(title, description, ids) {
     const cfg = globalThis.ytcfg;
     const get = k => { try { return cfg && typeof cfg.get === 'function' ? cfg.get(k) : null; } catch (e) { return null; } };
     const apiKey = get('INNERTUBE_API_KEY');
     const version = get('INNERTUBE_CLIENT_VERSION') || '2.20250101.00.00';
-    if (!apiKey) return { ok: false, playlistId: null, added: 0, cleared: 0, error: 'INNERTUBE_API_KEY unavailable (not on a YouTube page?)' };
+    if (!apiKey) return { ok: false, playlistId: null, added: 0, cleared: 0, descriptionSet: false, error: 'INNERTUBE_API_KEY unavailable (not on a YouTube page?)' };
     const origin = (globalThis.location && globalThis.location.origin) || 'https://www.youtube.com';
     const sapisid = readCookie('SAPISID') || readCookie('__Secure-3PAPISID');
-    if (!sapisid) return { ok: false, playlistId: null, added: 0, cleared: 0, error: 'Not logged in to YouTube (no SAPISID cookie). Log in, then click the bookmarklet again.' };
+    if (!sapisid) return { ok: false, playlistId: null, added: 0, cleared: 0, descriptionSet: false, error: 'Not logged in to YouTube (no SAPISID cookie). Log in, then click the bookmarklet again.' };
     const auth = await sapisidHash(sapisid, origin);
     const headers = {
       'Content-Type': 'application/json',
@@ -329,15 +345,75 @@ globalThis.SNL_DATA_URL="https://piotereks.top/snl-play/data/snl_vids_improved.j
       }
       return pairs;
     };
+    const QUEUE_STORAGE_KEY = 'snl-current-queue-id';
+    const storageGet = () => { try { return globalThis.localStorage ? globalThis.localStorage.getItem(QUEUE_STORAGE_KEY) : null; } catch (e) { return null; } };
+    const storageSet = pid => { try { if (globalThis.localStorage) globalThis.localStorage.setItem(QUEUE_STORAGE_KEY, pid); } catch (e) { /* ignore */ } };
+    const findHeaderTitle = (node, depth) => {
+      if (!node || typeof node !== 'object' || depth > 60) return null;
+      if (Array.isArray(node)) { for (const v of node) { const r = findHeaderTitle(v, depth + 1); if (r) return r; } return null; }
+      const header = node.playlistHeaderRenderer;
+      if (header && header.title) {
+        if (Array.isArray(header.title.runs)) return header.title.runs.map(r => r.text || '').join('');
+        if (typeof header.title.simpleText === 'string') return header.title.simpleText;
+      }
+      for (const v of Object.values(node)) { const r = findHeaderTitle(v, depth + 1); if (r) return r; }
+      return null;
+    };
+    const verifyStoredQueue = async pid => {
+      try {
+        const json = await post('browse', { ...ctx, browseId: 'VL' + pid });
+        return findHeaderTitle(json, 0) === title;
+      } catch (e) { return false; }
+    };
+    const collectAggregationPairs = (node, pairs, depth) => {
+      if (!node || typeof node !== 'object' || depth > 60) return;
+      if (Array.isArray(node)) { for (const v of node) collectAggregationPairs(v, pairs, depth + 1); return; }
+      if (typeof node.contentId === 'string' && node.contentType === 'LOCKUP_CONTENT_TYPE_PLAYLIST') {
+        const t = node.metadata && node.metadata.lockupMetadataViewModel && node.metadata.lockupMetadataViewModel.title && node.metadata.lockupMetadataViewModel.title.content;
+        if (typeof t === 'string') pairs.push({ id: node.contentId, title: t });
+      }
+      for (const v of Object.values(node)) collectAggregationPairs(v, pairs, depth + 1);
+    };
+    const findContinuation = (node, depth) => {
+      if (!node || typeof node !== 'object' || depth > 60) return null;
+      if (Array.isArray(node)) { for (const v of node) { const r = findContinuation(v, depth + 1); if (r) return r; } return null; }
+      if (node.continuationCommand && typeof node.continuationCommand.token === 'string') return node.continuationCommand.token;
+      for (const v of Object.values(node)) { const r = findContinuation(v, depth + 1); if (r) return r; }
+      return null;
+    };
+    const findQueueInAggregation = async () => {
+      let continuation = null;
+      for (let page = 0; page < 12; page++) {
+        const body = continuation ? { ...ctx, continuation } : { ...ctx, browseId: 'FEplaylist_aggregation' };
+        let json;
+        try { json = await post('browse', body); } catch (e) { return null; }
+        const pairs = [];
+        collectAggregationPairs(json, pairs, 0);
+        const hit = pairs.find(p => p.title === title);
+        if (hit) return hit.id;
+        continuation = findContinuation(json, 0);
+        if (!continuation) break;
+      }
+      return null;
+    };
     const list = (ids || []).filter(Boolean);
-    if (!list.length) return { ok: false, playlistId: null, added: 0, cleared: 0, error: 'No videos to add' };
-    let playlistId = null, added = 0, cleared = 0;
+    if (!list.length) return { ok: false, playlistId: null, added: 0, cleared: 0, descriptionSet: false, error: 'No videos to add' };
+    const descText = description || '';
+    let playlistId = null, added = 0, cleared = 0, descriptionSet = false;
     try {
-      const created = await post('playlist/create', { ...ctx, title });
-      playlistId = created.playlistId || null;
-      if (!playlistId) throw new Error('playlist/create returned no playlistId');
-      // Empty the whole list before adding anything: remove whatever
-      // YouTube seeded into the new playlist (normally nothing).
+      // Reuse the one fixed list: stored id first (verified by header
+      // title), then exact-title search, otherwise create it.
+      const storedId = storageGet();
+      if (storedId && await verifyStoredQueue(storedId)) playlistId = storedId;
+      if (!playlistId) playlistId = await findQueueInAggregation();
+      if (!playlistId) {
+        const created = await post('playlist/create', { ...ctx, title, description: descText });
+        playlistId = created.playlistId || null;
+        if (!playlistId) throw new Error('playlist/create returned no playlistId');
+        descriptionSet = true; // set at creation
+      }
+      storageSet(playlistId);
+      // Empty the whole list before adding anything.
       try {
         const existing = await listPlaylistItems(playlistId);
         const removable = existing.filter(p => p.setVideoId);
@@ -347,6 +423,12 @@ globalThis.SNL_DATA_URL="https://piotereks.top/snl-play/data/snl_vids_improved.j
           cleared += actions.length;
         }
       } catch (e) { /* best-effort emptying; adding proceeds */ }
+      if (!descriptionSet) {
+        try {
+          await post('browse/edit_playlist', { ...ctx, playlistId, actions: [{ action: 'ACTION_SET_PLAYLIST_DESCRIPTION', playlistDescription: descText }] });
+          descriptionSet = true;
+        } catch (e) { /* reported via descriptionSet=false */ }
+      }
       // Add via browse/edit_playlist actions (the endpoint the YouTube
       // web UI itself uses; there is no playlist/add route in innertube).
       for (let i = 0; i < list.length; i += 50) {
@@ -354,9 +436,9 @@ globalThis.SNL_DATA_URL="https://piotereks.top/snl-play/data/snl_vids_improved.j
         await post('browse/edit_playlist', { ...ctx, playlistId, actions });
         added += actions.length;
       }
-      return { ok: true, playlistId, added, cleared, error: null };
+      return { ok: true, playlistId, added, cleared, descriptionSet, error: null };
     } catch (e) {
-      return { ok: false, playlistId, added, cleared, error: e && e.message ? e.message : String(e) };
+      return { ok: false, playlistId, added, cleared, descriptionSet, error: e && e.message ? e.message : String(e) };
     }
   }
 
@@ -380,8 +462,8 @@ globalThis.SNL_DATA_URL="https://piotereks.top/snl-play/data/snl_vids_improved.j
           reply({ type: 'snl:watchedResult', requestId: d.requestId, ids: [], error: err && err.message ? err.message : String(err) });
         }
       } else if (d.type === 'snl:createPlaylist') {
-        const r = await createRealPlaylist(d.title, d.ids);
-        reply({ type: 'snl:playlistResult', requestId: d.requestId, ok: r.ok, playlistId: r.playlistId, added: r.added, cleared: r.cleared || 0, error: r.error });
+        const r = await createRealPlaylist(d.title, d.description, d.ids);
+        reply({ type: 'snl:playlistResult', requestId: d.requestId, ok: r.ok, playlistId: r.playlistId, added: r.added, cleared: r.cleared || 0, descriptionSet: !!r.descriptionSet, error: r.error });
       }
     });
     globalThis.__SNL_BRIDGE__ = api;
@@ -427,13 +509,13 @@ globalThis.SNL_DATA_URL="https://piotereks.top/snl-play/data/snl_vids_improved.j
     }
   }
 
-  async function createPlaylistViaBridge(title, ids, timeoutMs) {
+  async function createPlaylistViaBridge(title, description, ids, timeoutMs) {
     try {
-      const r = await bridgeRequest({ type: 'snl:createPlaylist', title, ids }, timeoutMs);
+      const r = await bridgeRequest({ type: 'snl:createPlaylist', title, description, ids }, timeoutMs);
       if (r && r.type === 'snl:playlistResult') return r;
-      return { ok: false, playlistId: null, added: 0, error: 'bridge unavailable (open the panel via the bookmarklet on YouTube)' };
+      return { ok: false, playlistId: null, added: 0, cleared: 0, descriptionSet: false, error: 'bridge unavailable (open the panel via the bookmarklet on YouTube)' };
     } catch (e) {
-      return { ok: false, playlistId: null, added: 0, error: e && e.message ? e.message : String(e) };
+      return { ok: false, playlistId: null, added: 0, cleared: 0, descriptionSet: false, error: e && e.message ? e.message : String(e) };
     }
   }
 
@@ -448,7 +530,7 @@ globalThis.SNL_DATA_URL="https://piotereks.top/snl-play/data/snl_vids_improved.j
   globalThis.SNLBookmarklet = {
     str, numbersIn, seasonsOf, episodesOf, isCompilation, isUnknownSeason, isUnknownEpisode,
     matchesSeason, matchesEpisode, playlistUrl, filterVideos, optionsFor, episodeOptionsFor,
-    makeTitle, selectionTitle, idFromHref, getWatchedSet, loadData,
+    makeTitle, selectionTitle, selectionDescription, idFromHref, getWatchedSet, loadData,
     readCookie, sapisidHash, createRealPlaylist,
     installBridge, getWatchedViaBridge, createPlaylistViaBridge,
   };
@@ -667,9 +749,12 @@ globalThis.SNL_DATA_URL="https://piotereks.top/snl-play/data/snl_vids_improved.j
         setStatus(status, 'No videos match those filters.', 'error');
         return;
       }
-      const title = typeof C.selectionTitle === 'function'
-        ? C.selectionTitle(seasonSel.value, episodeSel.value, flagSel.value)
-        : C.makeTitle('snl');
+      // One fixed list for every search: name never changes, the exact
+      // criteria go into its description.
+      const title = 'SNL Current Queue';
+      const description = typeof C.selectionDescription === 'function'
+        ? C.selectionDescription(seasonSel.value, episodeSel.value, flagSel.value, final.count)
+        : '';
       clearEl(resultLink);
       // The created list must carry a name derived from the selection
       // criteria. Temp (watch_videos) lists are always "Untitled List"
@@ -679,11 +764,11 @@ globalThis.SNL_DATA_URL="https://piotereks.top/snl-play/data/snl_vids_improved.j
       const onYouTube = location.origin === 'https://www.youtube.com';
       let res;
       if (onYouTube && typeof C.createRealPlaylist === 'function') {
-        res = await C.createRealPlaylist(title, final.ids);
+        res = await C.createRealPlaylist(title, description, final.ids);
       } else if (typeof C.createPlaylistViaBridge === 'function') {
-        res = await C.createPlaylistViaBridge(title, final.ids, 300000);
+        res = await C.createPlaylistViaBridge(title, description, final.ids, 300000);
       } else {
-        res = { ok: false, playlistId: null, added: 0, cleared: 0, error: 'playlist creation unavailable (reload the helper page)' };
+        res = { ok: false, playlistId: null, added: 0, cleared: 0, descriptionSet: false, error: 'playlist creation unavailable (reload the helper page)' };
       }
       const plUrl = res.playlistId ? 'https://www.youtube.com/playlist?list=' + res.playlistId : null;
       if (res.ok && plUrl) {
@@ -691,7 +776,8 @@ globalThis.SNL_DATA_URL="https://piotereks.top/snl-play/data/snl_vids_improved.j
         resultLink.appendChild(el('a', { href: plUrl, target: '_blank', rel: 'noopener' },
           'Open playlist "' + title + '" (' + res.added + ' videos)'));
         setStatus(status, 'Created playlist "' + title + '" with all ' + res.added + ' videos.' +
-          (res.cleared ? ' Previous contents emptied first (' + res.cleared + ' removed).' : ''), 'ok');
+          (res.cleared ? ' Previous contents emptied first (' + res.cleared + ' removed).' : '') +
+          (res.descriptionSet === false ? ' (description could not be updated)' : ''), 'ok');
         return;
       }
       if (plUrl) {

@@ -211,9 +211,12 @@
         setStatus(status, 'No videos match those filters.', 'error');
         return;
       }
-      const title = typeof C.selectionTitle === 'function'
-        ? C.selectionTitle(seasonSel.value, episodeSel.value, flagSel.value)
-        : C.makeTitle('snl');
+      // One fixed list for every search: name never changes, the exact
+      // criteria go into its description.
+      const title = 'SNL Current Queue';
+      const description = typeof C.selectionDescription === 'function'
+        ? C.selectionDescription(seasonSel.value, episodeSel.value, flagSel.value, final.count)
+        : '';
       clearEl(resultLink);
       // The created list must carry a name derived from the selection
       // criteria. Temp (watch_videos) lists are always "Untitled List"
@@ -223,11 +226,11 @@
       const onYouTube = location.origin === 'https://www.youtube.com';
       let res;
       if (onYouTube && typeof C.createRealPlaylist === 'function') {
-        res = await C.createRealPlaylist(title, final.ids);
+        res = await C.createRealPlaylist(title, description, final.ids);
       } else if (typeof C.createPlaylistViaBridge === 'function') {
-        res = await C.createPlaylistViaBridge(title, final.ids, 300000);
+        res = await C.createPlaylistViaBridge(title, description, final.ids, 300000);
       } else {
-        res = { ok: false, playlistId: null, added: 0, cleared: 0, error: 'playlist creation unavailable (reload the helper page)' };
+        res = { ok: false, playlistId: null, added: 0, cleared: 0, descriptionSet: false, error: 'playlist creation unavailable (reload the helper page)' };
       }
       const plUrl = res.playlistId ? 'https://www.youtube.com/playlist?list=' + res.playlistId : null;
       if (res.ok && plUrl) {
@@ -235,7 +238,8 @@
         resultLink.appendChild(el('a', { href: plUrl, target: '_blank', rel: 'noopener' },
           'Open playlist "' + title + '" (' + res.added + ' videos)'));
         setStatus(status, 'Created playlist "' + title + '" with all ' + res.added + ' videos.' +
-          (res.cleared ? ' Previous contents emptied first (' + res.cleared + ' removed).' : ''), 'ok');
+          (res.cleared ? ' Previous contents emptied first (' + res.cleared + ' removed).' : '') +
+          (res.descriptionSet === false ? ' (description could not be updated)' : ''), 'ok');
         return;
       }
       if (plUrl) {
