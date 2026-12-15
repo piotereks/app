@@ -162,6 +162,20 @@
     return `SNL videos | ${seasonPart} | ${epPart} | flag: ${flagPart} | ${count} videos | ${when}`;
   }
 
+  function sanitizeSettings(raw) {
+    const o = (raw && typeof raw === 'object') ? raw : {};
+    return {
+      season: typeof o.season === 'string' && o.season ? o.season : null,
+      episode: typeof o.episode === 'string' && o.episode ? o.episode : null,
+      flag: o.flag === 'not-watched' ? 'not-watched' : 'all',
+      dataUrl: typeof o.dataUrl === 'string' && o.dataUrl ? o.dataUrl : null,
+    };
+  }
+
+  function parseSettings(json) {
+    try { return sanitizeSettings(JSON.parse(json)); } catch (e) { return sanitizeSettings(null); }
+  }
+
   function idFromHref(href) {
     const m = str(href).match(/[?&]v=([a-zA-Z0-9_-]{11})/);
     return m ? m[1] : null;
@@ -587,6 +601,7 @@
     matchesSeason, matchesEpisode, playlistUrl, filterVideos, optionsFor, episodeOptionsFor,
     makeTitle, selectionTitle, selectionDescription, idFromHref, getWatchedSet, loadData,
     WATCHED_THRESHOLD_PERCENT, resumePercentFromStyle, watchedIdsFromHistoryJson,
+    sanitizeSettings, parseSettings,
     readCookie, sapisidHash, createRealPlaylist,
     installBridge, getWatchedViaBridge, createPlaylistViaBridge,
   };

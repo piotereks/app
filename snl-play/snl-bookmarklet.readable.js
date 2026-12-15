@@ -165,6 +165,20 @@ globalThis.SNL_DATA_URL="https://piotereks.top/snl-play/data/snl_vids_improved.j
     return `SNL videos | ${seasonPart} | ${epPart} | flag: ${flagPart} | ${count} videos | ${when}`;
   }
 
+  function sanitizeSettings(raw) {
+    const o = (raw && typeof raw === 'object') ? raw : {};
+    return {
+      season: typeof o.season === 'string' && o.season ? o.season : null,
+      episode: typeof o.episode === 'string' && o.episode ? o.episode : null,
+      flag: o.flag === 'not-watched' ? 'not-watched' : 'all',
+      dataUrl: typeof o.dataUrl === 'string' && o.dataUrl ? o.dataUrl : null,
+    };
+  }
+
+  function parseSettings(json) {
+    try { return sanitizeSettings(JSON.parse(json)); } catch (e) { return sanitizeSettings(null); }
+  }
+
   function idFromHref(href) {
     const m = str(href).match(/[?&]v=([a-zA-Z0-9_-]{11})/);
     return m ? m[1] : null;
@@ -590,6 +604,7 @@ globalThis.SNL_DATA_URL="https://piotereks.top/snl-play/data/snl_vids_improved.j
     matchesSeason, matchesEpisode, playlistUrl, filterVideos, optionsFor, episodeOptionsFor,
     makeTitle, selectionTitle, selectionDescription, idFromHref, getWatchedSet, loadData,
     WATCHED_THRESHOLD_PERCENT, resumePercentFromStyle, watchedIdsFromHistoryJson,
+    sanitizeSettings, parseSettings,
     readCookie, sapisidHash, createRealPlaylist,
     installBridge, getWatchedViaBridge, createPlaylistViaBridge,
   };
@@ -703,6 +718,28 @@ globalThis.SNL_DATA_URL="https://piotereks.top/snl-play/data/snl_vids_improved.j
     let watchedPromise = null;
     let watchedState = 'idle'; // idle | loading | ready
 
+    // Persist every selection in this origin's localStorage so the next
+    // panel open (any tab/window on this origin) restores it.
+    const SETTINGS_KEY = 'snl-bookmarklet-settings-v1';
+    function readSavedSettings() {
+      try {
+        const raw = localStorage.getItem(SETTINGS_KEY);
+        return typeof C.parseSettings === 'function' ? C.parseSettings(raw) : null;
+      } catch (e) { return null; }
+    }
+    const savedSettings = readSavedSettings();
+    if (savedSettings && savedSettings.dataUrl) dataUrl.value = savedSettings.dataUrl;
+    function saveSettings() {
+      try {
+        localStorage.setItem(SETTINGS_KEY, JSON.stringify({
+          season: seasonSel.value,
+          episode: episodeSel.value,
+          flag: flagSel.value,
+          dataUrl: dataUrl.value.trim(),
+        }));
+      } catch (e) { /* storage blocked/full: selections just won't persist */ }
+    }
+
     async function fetchWatchedSet() {
       // Test override (harness ?watched=...) wins.
       if (globalThis.__SNL_WATCHED_IDS__ !== undefined) return C.getWatchedSet();
@@ -753,9 +790,9 @@ globalThis.SNL_DATA_URL="https://piotereks.top/snl-play/data/snl_vids_improved.j
     // Rebuild episode choices for the selected season: only values with
     // at least one matching row are offered. Keeps the current episode
     // when it also exists in the new season, otherwise resets to all.
-    function refreshEpisodeOptions(reset) {
+    function refreshEpisodeOptions(reset, keepOverride) {
       if (!data) return;
-      const keep = reset ? 'all' : (episodeSel.value || 'all');
+      const keep = keepOverride !== undefined ? keepOverride : (reset ? 'all' : (episodeSel.value || 'all'));
       const es = C.episodeOptionsFor(data, seasonSel.value);
       clearEl(episodeSel);
       episodeSel.appendChild(el('option', { value: 'all' }, 'episode (all)'));
@@ -794,14 +831,18 @@ globalThis.SNL_DATA_URL="https://piotereks.top/snl-play/data/snl_vids_improved.j
         seasonSel.appendChild(el('option', { value: 'compilation' }, 'compilation'));
         // No 'all seasons' option. No 'unknown' season either: it matches
         // 0 rows in this data, so offering it would be a nonexistent choice.
-        seasonSel.value = [...seasonSel.options].some(o => o.value === keepSeason) ? keepSeason : '1';
-        refreshEpisodeOptions(true);
-        flagSel.value = 'all';
+        const restoredSeason = savedSettings && savedSettings.season;
+        seasonSel.value = [...seasonSel.options].some(o => o.value === restoredSeason) ? restoredSeason
+          : ([...seasonSel.options].some(o => o.value === keepSeason) ? keepSeason : '1');
+        refreshEpisodeOptions(false, (savedSettings && savedSettings.episode) || 'all');
+        flagSel.value = (savedSettings && savedSettings.flag) || 'all';
         watchedPromise = null;
         watched = null;
         watchedState = 'idle';
+        saveSettings();
         updateCount();
         setStatus(status, 'Loaded ' + data.total + ' videos.', 'ok');
+        if (flagSel.value === 'not-watched') refreshWatched(false);
       } catch (e) {
         data = null;
         setStatus(status, 'Load failed: ' + (e && e.message ? e.message : e), 'error');
@@ -895,9 +936,10 @@ globalThis.SNL_DATA_URL="https://piotereks.top/snl-play/data/snl_vids_improved.j
         'error');
     }
 
-    seasonSel.addEventListener('change', () => { refreshEpisodeOptions(false); updateCount(); });
-    episodeSel.addEventListener('change', updateCount);
-    flagSel.addEventListener('change', () => { updateCount(); refreshWatched(false); });
+    seasonSel.addEventListener('change', () => { refreshEpisodeOptions(false); saveSettings(); updateCount(); });
+    episodeSel.addEventListener('change', () => { saveSettings(); updateCount(); });
+    flagSel.addEventListener('change', () => { saveSettings(); updateCount(); refreshWatched(false); });
+    dataUrl.addEventListener('change', saveSettings);
     reloadBtn.addEventListener('click', load);
     createBtn.addEventListener('click', create);
 
