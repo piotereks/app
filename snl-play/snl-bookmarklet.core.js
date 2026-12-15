@@ -176,6 +176,23 @@
     try { return sanitizeSettings(JSON.parse(json)); } catch (e) { return sanitizeSettings(null); }
   }
 
+  const SETTINGS_COOKIE_NAME = 'snl_settings';
+
+  function settingsCookieValue(settings) {
+    return encodeURIComponent(JSON.stringify(sanitizeSettings(settings)));
+  }
+
+  function parseSettingsCookie(cookieString) {
+    const jar = str(cookieString);
+    for (const part of jar.split(';')) {
+      const i = part.indexOf('=');
+      if (i > 0 && part.slice(0, i).trim() === SETTINGS_COOKIE_NAME) {
+        try { return parseSettings(decodeURIComponent(part.slice(i + 1).trim())); } catch (e) { return null; }
+      }
+    }
+    return null;
+  }
+
   function idFromHref(href) {
     const m = str(href).match(/[?&]v=([a-zA-Z0-9_-]{11})/);
     return m ? m[1] : null;
@@ -601,7 +618,7 @@
     matchesSeason, matchesEpisode, playlistUrl, filterVideos, optionsFor, episodeOptionsFor,
     makeTitle, selectionTitle, selectionDescription, idFromHref, getWatchedSet, loadData,
     WATCHED_THRESHOLD_PERCENT, resumePercentFromStyle, watchedIdsFromHistoryJson,
-    sanitizeSettings, parseSettings,
+    sanitizeSettings, parseSettings, SETTINGS_COOKIE_NAME, settingsCookieValue, parseSettingsCookie,
     readCookie, sapisidHash, createRealPlaylist,
     installBridge, getWatchedViaBridge, createPlaylistViaBridge,
   };

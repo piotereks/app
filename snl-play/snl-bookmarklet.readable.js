@@ -179,6 +179,23 @@ globalThis.SNL_DATA_URL="https://piotereks.top/snl-play/data/snl_vids_improved.j
     try { return sanitizeSettings(JSON.parse(json)); } catch (e) { return sanitizeSettings(null); }
   }
 
+  const SETTINGS_COOKIE_NAME = 'snl_settings';
+
+  function settingsCookieValue(settings) {
+    return encodeURIComponent(JSON.stringify(sanitizeSettings(settings)));
+  }
+
+  function parseSettingsCookie(cookieString) {
+    const jar = str(cookieString);
+    for (const part of jar.split(';')) {
+      const i = part.indexOf('=');
+      if (i > 0 && part.slice(0, i).trim() === SETTINGS_COOKIE_NAME) {
+        try { return parseSettings(decodeURIComponent(part.slice(i + 1).trim())); } catch (e) { return null; }
+      }
+    }
+    return null;
+  }
+
   function idFromHref(href) {
     const m = str(href).match(/[?&]v=([a-zA-Z0-9_-]{11})/);
     return m ? m[1] : null;
@@ -604,7 +621,7 @@ globalThis.SNL_DATA_URL="https://piotereks.top/snl-play/data/snl_vids_improved.j
     matchesSeason, matchesEpisode, playlistUrl, filterVideos, optionsFor, episodeOptionsFor,
     makeTitle, selectionTitle, selectionDescription, idFromHref, getWatchedSet, loadData,
     WATCHED_THRESHOLD_PERCENT, resumePercentFromStyle, watchedIdsFromHistoryJson,
-    sanitizeSettings, parseSettings,
+    sanitizeSettings, parseSettings, SETTINGS_COOKIE_NAME, settingsCookieValue, parseSettingsCookie,
     readCookie, sapisidHash, createRealPlaylist,
     installBridge, getWatchedViaBridge, createPlaylistViaBridge,
   };
@@ -718,26 +735,37 @@ globalThis.SNL_DATA_URL="https://piotereks.top/snl-play/data/snl_vids_improved.j
     let watchedPromise = null;
     let watchedState = 'idle'; // idle | loading | ready
 
-    // Persist every selection in this origin's localStorage so the next
-    // panel open (any tab/window on this origin) restores it.
+    // Persist every selection so the next panel open (any tab/window)
+    // restores it: localStorage on this origin, plus a Domain=.youtube.com
+    // cookie mirror so settings follow across www./m./music YouTube
+    // subdomains, which have separate localStorage partitions.
     const SETTINGS_KEY = 'snl-bookmarklet-settings-v1';
     function readSavedSettings() {
       try {
         const raw = localStorage.getItem(SETTINGS_KEY);
-        return typeof C.parseSettings === 'function' ? C.parseSettings(raw) : null;
-      } catch (e) { return null; }
+        if (raw && typeof C.parseSettings === 'function') return C.parseSettings(raw);
+      } catch (e) { /* fall through to cookie */ }
+      try {
+        if (typeof C.parseSettingsCookie === 'function') return C.parseSettingsCookie(document.cookie);
+      } catch (e) { /* ignore */ }
+      return null;
     }
     const savedSettings = readSavedSettings();
     if (savedSettings && savedSettings.dataUrl) dataUrl.value = savedSettings.dataUrl;
     function saveSettings() {
+      const value = {
+        season: seasonSel.value,
+        episode: episodeSel.value,
+        flag: flagSel.value,
+        dataUrl: dataUrl.value.trim(),
+      };
+      try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(value)); } catch (e) { /* ignore */ }
       try {
-        localStorage.setItem(SETTINGS_KEY, JSON.stringify({
-          season: seasonSel.value,
-          episode: episodeSel.value,
-          flag: flagSel.value,
-          dataUrl: dataUrl.value.trim(),
-        }));
-      } catch (e) { /* storage blocked/full: selections just won't persist */ }
+        if (typeof C.settingsCookieValue === 'function') {
+          document.cookie = C.SETTINGS_COOKIE_NAME + '=' + C.settingsCookieValue(value) +
+            '; Domain=.youtube.com; Path=/; Max-Age=31536000; Secure; SameSite=Lax';
+        }
+      } catch (e) { /* non-YouTube origin: cookie is ignored by the browser */ }
     }
 
     async function fetchWatchedSet() {
