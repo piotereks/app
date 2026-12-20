@@ -411,13 +411,15 @@ globalThis.SNL_DATA_URL="https://piotereks.top/snl-play/data/snl_vids_improved.j
           continue;
         }
         if (key === 'continuation' && typeof value === 'string' && value.length > 20) { continuations.push(value); continue; }
+        if (key === 'continuationCommand' && value && typeof value.token === 'string' && value.token.length > 20) { continuations.push(value.token); continue; }
         collectPlaylistPairs(value, pairs, seen, continuations, depth + 1);
       }
     };
     const listPlaylistItems = async pid => {
       const pairs = [], seen = new Set();
       let continuation = null;
-      for (let page = 0; page < 20; page++) {
+      // VL browse pages hold ~100 items; a full-catalogue queue needs ~97.
+      for (let page = 0; page < 200; page++) {
         const body = continuation ? { ...ctx, continuation } : { ...ctx, browseId: 'VL' + pid };
         const json = await post('browse', body);
         const conts = [];
