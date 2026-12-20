@@ -11,6 +11,16 @@ globalThis.SNL_DATA_URL="https://piotereks.top/snl-play/data/snl_vids_improved.j
   // A clip counts as watched only when over this percent was actually played.
   const WATCHED_THRESHOLD_PERCENT = 80;
 
+  // Always appended as the final item of every created list (not part of
+  // the SNL catalogue; clearing removes it and it is re-appended each run).
+  const END_OF_LIST_VIDEO_ID = '8NiWYI_SBDM';
+
+  function withEndOfList(ids) {
+    const clean = (ids || []).filter(Boolean).filter(id => id !== END_OF_LIST_VIDEO_ID);
+    clean.push(END_OF_LIST_VIDEO_ID);
+    return clean;
+  }
+
   function str(v) { return v === null || v === undefined ? '' : String(v); }
 
   function numbersIn(value) {
@@ -152,7 +162,9 @@ globalThis.SNL_DATA_URL="https://piotereks.top/snl-play/data/snl_vids_improved.j
   }
 
   /* Exact selection criteria recorded as the playlist description, e.g.
-     "SNL videos | season 1 | episode 1 | flag: all (default) | 4 videos | 2026-12-14 15:07". */
+     "SNL videos | season 1 | episode 1 | flag: all (default) | 4 videos | 2026-12-14 15:07\n— END OF LIST —".
+     The END line is plain description text (shown on the playlist page);
+     YouTube playlists cannot contain virtual/non-video items. */
   function selectionDescription(seasonSel, episodeSel, flagSel, count, date) {
     const s = str(seasonSel).toLowerCase();
     const e = str(episodeSel).toLowerCase();
@@ -162,7 +174,7 @@ globalThis.SNL_DATA_URL="https://piotereks.top/snl-play/data/snl_vids_improved.j
     const d = date || new Date();
     const pad = n => String(n).padStart(2, '0');
     const when = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-    return `SNL videos | ${seasonPart} | ${epPart} | flag: ${flagPart} | ${count} videos | ${when}`;
+    return `SNL videos | ${seasonPart} | ${epPart} | flag: ${flagPart} | ${count} videos | ${when}\n— END OF LIST —`;
   }
 
   function sanitizeSettings(raw) {
@@ -480,8 +492,9 @@ globalThis.SNL_DATA_URL="https://piotereks.top/snl-play/data/snl_vids_improved.j
       }
       return null;
     };
-    const list = (ids || []).filter(Boolean);
-    if (!list.length) return { ok: false, playlistId: null, added: 0, cleared: 0, descriptionSet: false, error: 'No videos to add' };
+    const rawList = (ids || []).filter(Boolean);
+    if (!rawList.length) return { ok: false, playlistId: null, added: 0, cleared: 0, descriptionSet: false, error: 'No videos to add' };
+    const list = withEndOfList(rawList);
     const descText = description || '';
     const notify = p => { try { if (typeof onProgress === 'function') onProgress(p); } catch (e) { /* ignore */ } };
     let playlistId = null, added = 0, cleared = 0, descriptionSet = false;
@@ -623,6 +636,7 @@ globalThis.SNL_DATA_URL="https://piotereks.top/snl-play/data/snl_vids_improved.j
     matchesSeason, matchesEpisode, playlistUrl, filterVideos, optionsFor, episodeOptionsFor,
     makeTitle, selectionTitle, selectionDescription, idFromHref, getWatchedSet, loadData,
     WATCHED_THRESHOLD_PERCENT, resumePercentFromStyle, watchedIdsFromHistoryJson,
+    END_OF_LIST_VIDEO_ID, withEndOfList,
     sanitizeSettings, parseSettings, SETTINGS_COOKIE_NAME, settingsCookieValue, parseSettingsCookie,
     readCookie, sapisidHash, createRealPlaylist,
     installBridge, getWatchedViaBridge, createPlaylistViaBridge,
@@ -943,8 +957,8 @@ globalThis.SNL_DATA_URL="https://piotereks.top/snl-play/data/snl_vids_improved.j
       if (res.ok && plUrl) {
         if (newWin) newWin.location.href = plUrl;
         resultLink.appendChild(el('a', { href: plUrl, target: '_blank', rel: 'noopener' },
-          'Open playlist "' + title + '" (' + res.added + ' videos)'));
-        setStatus(status, 'Created playlist "' + title + '" with all ' + res.added + ' videos.' +
+          'Open playlist "' + title + '" (' + final.count + ' videos + END)'));
+        setStatus(status, 'Created playlist "' + title + '" with all ' + final.count + ' videos (+ END OF LIST clip).' +
           (res.cleared ? ' Previous contents emptied first (' + res.cleared + ' removed).' : '') +
           (res.descriptionSet === false ? ' (description could not be updated)' : ''), 'ok');
         return;

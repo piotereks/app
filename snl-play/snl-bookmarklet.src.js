@@ -312,8 +312,8 @@
       if (res.ok && plUrl) {
         if (newWin) newWin.location.href = plUrl;
         resultLink.appendChild(el('a', { href: plUrl, target: '_blank', rel: 'noopener' },
-          'Open playlist "' + title + '" (' + res.added + ' videos)'));
-        setStatus(status, 'Created playlist "' + title + '" with all ' + res.added + ' videos.' +
+          'Open playlist "' + title + '" (' + final.count + ' videos + END)'));
+        setStatus(status, 'Created playlist "' + title + '" with all ' + final.count + ' videos (+ END OF LIST clip).' +
           (res.cleared ? ' Previous contents emptied first (' + res.cleared + ' removed).' : '') +
           (res.descriptionSet === false ? ' (description could not be updated)' : ''), 'ok');
         return;
