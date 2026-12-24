@@ -122,8 +122,17 @@ globalThis.SNL_DATA_URL="https://piotereks.top/snl-play/data/snl_vids_improved.j
     const episodes = [...cands]
       .filter(n => rows.some(r => matchesSeason(r, seasonSel) && matchesEpisode(r, String(n), seasonSel)))
       .sort((a, b) => a - b);
+    const hosts = {};
+    for (const row of rows) {
+      const h = typeof row.host === 'string' ? row.host.trim() : '';
+      if (!h || !matchesSeason(row, seasonSel)) continue;
+      for (const n of episodesOf(row)) {
+        if (episodes.includes(n) && !hosts[n]) hosts[n] = h;
+      }
+    }
     return {
       episodes,
+      hosts,
       compilation: rows.some(r => matchesSeason(r, seasonSel) && matchesEpisode(r, 'compilation', seasonSel)),
       unknown: rows.some(r => matchesSeason(r, seasonSel) && matchesEpisode(r, 'unknown', seasonSel)),
     };
@@ -840,7 +849,10 @@ globalThis.SNL_DATA_URL="https://piotereks.top/snl-play/data/snl_vids_improved.j
       const es = C.episodeOptionsFor(data, seasonSel.value);
       clearEl(episodeSel);
       episodeSel.appendChild(el('option', { value: 'all' }, 'episode (all)'));
-      for (const n of es.episodes) episodeSel.appendChild(el('option', { value: String(n) }, String(n)));
+      for (const n of es.episodes) {
+        const hostLabel = es.hosts && es.hosts[n] ? `E${n} - ${es.hosts[n]}` : String(n);
+        episodeSel.appendChild(el('option', { value: String(n) }, hostLabel));
+      }
       if (es.compilation) episodeSel.appendChild(el('option', { value: 'compilation' }, 'compilation'));
       if (es.unknown) episodeSel.appendChild(el('option', { value: 'unknown' }, 'unknown'));
       episodeSel.value = [...episodeSel.options].some(o => o.value === keep) ? keep : 'all';

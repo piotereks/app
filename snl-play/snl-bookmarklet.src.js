@@ -195,7 +195,10 @@
       const es = C.episodeOptionsFor(data, seasonSel.value);
       clearEl(episodeSel);
       episodeSel.appendChild(el('option', { value: 'all' }, 'episode (all)'));
-      for (const n of es.episodes) episodeSel.appendChild(el('option', { value: String(n) }, String(n)));
+      for (const n of es.episodes) {
+        const hostLabel = es.hosts && es.hosts[n] ? `E${n} - ${es.hosts[n]}` : String(n);
+        episodeSel.appendChild(el('option', { value: String(n) }, hostLabel));
+      }
       if (es.compilation) episodeSel.appendChild(el('option', { value: 'compilation' }, 'compilation'));
       if (es.unknown) episodeSel.appendChild(el('option', { value: 'unknown' }, 'unknown'));
       episodeSel.value = [...episodeSel.options].some(o => o.value === keep) ? keep : 'all';
