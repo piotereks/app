@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  var DICT_BASE_URL = "https://piotereks.top/esp-dict/?word=";
+  var DICT_BASE_URL = "https://syi.app/esp-dict/?word=";
   var TARGET_WINDOW = "esp_dict_window";
   var WORD_PATTERN = createWordPattern();
   var WORD_EXTRACT_PATTERN = createWordExtractPattern();

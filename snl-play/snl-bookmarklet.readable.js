@@ -1,6 +1,6 @@
 (function(){
 'use strict';
-globalThis.SNL_DATA_URL="https://piotereks.top/snl-play/data/snl_vids_improved.json";
+globalThis.SNL_DATA_URL="https://syi.app/snl-play/data/snl_vids_improved.json";
 /* SNL bookmarklet core. Plain IIFE: works in a browser <script> and in Node
    via dynamic import (side effect installs globalThis.SNLBookmarklet). */
 (function () {

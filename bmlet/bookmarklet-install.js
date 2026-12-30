@@ -27,7 +27,7 @@
   }
 
   var config = getParams();
-  var SCRIPT_URL = config.SCRIPT_URL || 'https://piotereks.top/bmlet/xxdict-word-hooks.js';
+  var SCRIPT_URL = config.SCRIPT_URL || 'https://syi.app/bmlet/xxdict-word-hooks.js';
   var LOADING_FLAG = config.LOADING_FLAG || '__xxdictWordHooksBookmarkletLoading';
 
   if (window[LOADING_FLAG]) {
