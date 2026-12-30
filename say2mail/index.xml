@@ -9,7 +9,7 @@
 &lt;h2 id="how-the-data-is-used"&gt;How the data is used&lt;/h2&gt;
 &lt;ul&gt;
 &lt;li&gt;Access tokens are used only to send the owner&amp;rsquo;s composed mail through the Gmail API.&lt;/li&gt;
-&lt;li&gt;Mail content, drafts, and contacts picked in the app stay on the owner&amp;rsquo;s phone; nothing is uploaded to a server for storage or analytics. (If the owner separately configures the optional &lt;code&gt;notes@piotereks.top&lt;/code&gt; mail-forwarding contract, a dictated note is sent as ordinary e-mail through that address — still the owner&amp;rsquo;s own mail, handled by the owner&amp;rsquo;s own worker.)&lt;/li&gt;
+&lt;li&gt;Mail content, drafts, and contacts picked in the app stay on the owner&amp;rsquo;s phone; nothing is uploaded to a server for storage or analytics. (If the owner separately configures the optional &lt;code&gt;notes@syi.app&lt;/code&gt; mail-forwarding contract, a dictated note is sent as ordinary e-mail through that address — still the owner&amp;rsquo;s own mail, handled by the owner&amp;rsquo;s own worker.)&lt;/li&gt;
 &lt;li&gt;No advertising, tracking, or profiling of any kind.&lt;/li&gt;
 &lt;/ul&gt;
 &lt;h2 id="sharing-and-limited-use"&gt;Sharing and Limited Use&lt;/h2&gt;
