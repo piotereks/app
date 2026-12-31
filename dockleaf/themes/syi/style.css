@@ -1,0 +1,156 @@
+/* SYI look for Dockleaf: stock Dockleaf layout, SYI colours only.
+   dark  = d-ocean    (dockleaf colour option D: dark teal #041817, brand teal #2dd4bf)
+   light = d-evergreen (ReLearn colour option B, proposals/issue-238)
+   Loaded after css/main.css; overrides its colour variables.
+   The light/dark switch lives in layouts/_default/baseof.html (data-theme). */
+
+:root {
+  /* dockleaf d-ocean (sampled from proposal mock): navy panels/text/borders
+     from dockleaf base, teal overrides: bg #041817, brand #2dd4bf, hint #062a28 */
+  color-scheme: dark;
+  --bg: #041817;
+  --panel: #0d1322;
+  --panel-2: #16213a;
+  --border: #22304d;
+  --text: #dbeafe;
+  --muted: #94a3b8;
+  --dim: #64748b;
+  --brand: #2dd4bf;
+  --brand-hover: #5eead4;
+  --accent: #38bdf8;
+  --danger: #fbbf24;
+  --on-brand: #ffffff;
+  --glow-1: rgba(45, 212, 191, 0.20);
+  --glow-2: rgba(56, 189, 248, 0.16);
+  --topbar-bg: rgba(10, 15, 26, .75);
+  --sidebar-bg: rgba(13, 19, 34, .55);
+  --field-bg: #0d1322;
+  --brand-ring: rgba(56, 189, 248, .12);
+  --brand-soft: rgba(45, 212, 191, .12);
+  --card-bg: #0d1322;
+  --code-bg: #0b1020;
+  --terminal-bg: #030712;
+  --hint-bg: #062a28;
+  --warning-bg: rgba(251, 191, 36, .08);
+}
+
+/* d-ocean primary button: teal -> sky gradient, white text */
+:root:not([data-theme="light"]) .button.primary {
+  background: linear-gradient(90deg, #0d9488, #0284c7);
+  color: #ffffff;
+}
+:root:not([data-theme="light"]) .button.primary:hover { color: #ffffff; }
+
+:root[data-theme="light"] {
+  /* relearn b-evergreen (sampled): white bg, #f4fbf8 sidebar, neutral borders, accent #0ca678 */
+  color-scheme: light;
+  --bg: #ffffff;
+  --panel: #f4fbf8;
+  --panel-2: #e6fcf5;
+  --border: #dfe4ea;
+  --text: #323232;
+  --muted: #5c6878;
+  --dim: #868e96;
+  --brand: #0ca678;
+  --brand-hover: #0b8a66;
+  --accent: #0ca678;
+  --danger: #b7470b;
+  --on-brand: #ffffff;
+  --glow-1: rgba(12, 166, 120, 0.08);
+  --glow-2: rgba(12, 166, 120, 0.05);
+  --topbar-bg: rgba(255, 255, 255, .85);
+  --sidebar-bg: rgba(244, 251, 248, .85);
+  --field-bg: #ffffff;
+  --brand-ring: rgba(12, 166, 120, .14);
+  --brand-soft: rgba(230, 252, 245, .9);
+  --card-bg: #ffffff;
+  --code-bg: #0b2e26;
+  --terminal-bg: #07231d;
+  --hint-bg: #e6fcf5;
+  --warning-bg: rgba(183, 71, 11, .08);
+  --shadow: 0 24px 60px rgba(4, 60, 48, .12);
+  --shadow-lg: 0 32px 80px rgba(4, 60, 48, .16);
+}
+
+/* b-evergreen details: solid green active nav, green hint border, dark headings */
+:root[data-theme="light"] .side-nav a.active { background: #0ca678; color: #ffffff; }
+:root[data-theme="light"] .side-nav a.side-nav-section.active { background: transparent; color: var(--brand); }
+:root[data-theme="light"] .hint { border-color: #0ca678; }
+:root[data-theme="light"] .doc h1, :root[data-theme="light"] .doc h2, :root[data-theme="light"] .hero h1, :root[data-theme="light"] .docs-home h1 { color: #111827; }
+
+/* Dockleaf pseudosite proportions (proposals/issue-238/pseudosite-39-dockleaf/style.css):
+   type/spacing only, SYI colours above stay. Stock Dockleaf inverts the scale:
+   h1 clamp(...,5.8rem)/.92, sidebar links inherit 1rem/600 with .75rem padding,
+   feature cards min-height 11rem empty. Proposal: h1 2.5rem/1.15, lead 1.08rem,
+   menu links .94rem with .4rem padding, headings .75rem, card text .9rem. */
+:root {
+  --font: ui-sans-system, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+body { font-size: 1rem; }
+
+/* topbar + menus */
+.topbar { height: auto; min-height: 3.5rem; padding: .8rem 1.4rem; gap: 1.2rem; }
+.brand { font-size: 1.05rem; letter-spacing: -.02em; }
+.brand-tag { color: var(--brand); font-weight: 700; font-size: .85rem; }
+.toplinks { gap: 1.1rem; }
+.toplinks a { font-size: .92rem; font-weight: 400; }
+.toplinks a[aria-current] { color: var(--text); font-weight: 700; }
+.toplinks .button { min-height: 0; padding: .45rem 1rem; font-size: .9rem; }
+.nav-toggle { font-size: .92rem; font-weight: 600; padding: .45rem .8rem; }
+
+/* sidebar menu */
+.sidebar { padding: 1.4rem 1rem; border-radius: 1rem; }
+.search-box input { padding: .7rem 1rem; border-radius: .75rem; font-size: .95rem; }
+.side-nav { gap: .15rem; }
+.side-nav-heading { margin: 1.1rem 0 .3rem; font-size: 1.02rem; font-weight: 700; letter-spacing: 0; text-transform: none; color: var(--text); }
+.side-nav-heading:first-child { margin-top: .4rem; }
+/* top level (Tools section + About): same level, larger than child items */
+.side-nav a.side-nav-section, .side-nav a.side-nav-primary { font-size: 1.02rem; font-weight: 700; color: var(--text); text-transform: none; letter-spacing: 0; padding: .5rem .6rem; }
+.side-nav a.side-nav-section:hover, .side-nav a.side-nav-primary:hover { color: var(--text); background: transparent; }
+.side-nav a { display: flex; align-items: center; gap: .5rem; padding: .4rem .6rem; border-radius: .5rem; font-size: .9rem; font-weight: 400; line-height: 1.35; }
+.nav-icon { flex: 0 0 1.1rem; text-align: center; font-size: 1rem; line-height: 1; }
+.side-nav .nav-children { padding-left: .85rem; }
+.side-nav a:hover { background: var(--panel-2); color: var(--text); }
+:root:not([data-theme="light"]) .side-nav a.active { background: var(--panel-2); color: var(--text); font-weight: 700; }
+.nav-children { gap: .15rem; }
+
+/* page headings + lead + body */
+.docs-home, .hero { padding: 2.2rem 0 1.6rem; }
+.eyebrow { font-size: .75rem; font-weight: 800; letter-spacing: .14em; margin: 0 0 .5rem; }
+.hero h1, .docs-home h1, .doc-header h1 { font-size: 2.5rem; line-height: 1.15; letter-spacing: -.02em; }
+.lead { font-size: 1.08rem; line-height: 1.6; max-width: 40rem; margin: .7rem 0 0; }
+.hero-actions { gap: .7rem; margin-top: 1.4rem; }
+.button { min-height: 0; padding: .65rem 1.3rem; border-radius: .625rem; font-size: .95rem; font-weight: 800; }
+.doc p, .doc li { font-size: .98rem; line-height: 1.65; }
+.doc h2 { font-size: 1.55rem; margin-top: 2.2rem; }
+.doc h3 { font-size: 1.15rem; margin-top: 1.8rem; }
+.toc { font-size: .88rem; }
+
+/* cards: proposal 3-col compact grid, no empty min-height */
+.feature-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; margin: 1.4rem 0; }
+.feature-card { min-height: 0; padding: 1.2rem; border-radius: .875rem; }
+.feature-icon { font-size: 1.4rem; margin-bottom: .5rem; }
+.feature-card > span { color: var(--text); font-size: 1.02rem; font-weight: 700; line-height: 1.3; margin-bottom: .35rem; }
+.feature-card p { font-size: .9rem; line-height: 1.55; }
+@media (max-width: 1120px) { .feature-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 760px) { .hero h1, .docs-home h1, .doc-header h1 { font-size: 2rem; } .feature-grid { grid-template-columns: 1fr; } }
+
+.hint { padding: 1rem 1.2rem; border-radius: .625rem; font-size: .95rem; line-height: 1.55; }
+.site-footer { font-size: .88rem; }
+
+/* theme toggle button (in topbar, see layouts/partials/menu-links.html) */
+.theme-toggle {
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  border-radius: .625rem;
+  padding: .45rem .65rem;
+  font: inherit;
+  font-size: .9rem;
+  cursor: pointer;
+  line-height: 1;
+}
+.theme-toggle:hover { border-color: var(--brand); color: var(--brand); }
+:root:not([data-theme="light"]) .theme-toggle .icon-light { display: none; }
+:root[data-theme="light"] .theme-toggle .icon-dark { display: none; }
