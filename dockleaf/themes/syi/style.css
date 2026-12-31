@@ -94,8 +94,8 @@ body { font-size: 1rem; }
 .brand { font-size: 1.05rem; letter-spacing: -.02em; }
 .brand-tag { color: var(--brand); font-weight: 700; font-size: .85rem; }
 .topbar .brand-tag { color: var(--text); font-size: inherit; font-weight: inherit; letter-spacing: inherit; }
-.topbar-rotator { flex: 1; text-align: center; font-size: 1.14rem; color: var(--brand); font-weight: 700; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.topbar-rotator strong { color: var(--brand); }
+.topbar-rotator { flex: 1; text-align: center; font-family: var(--font); letter-spacing: -.02em; font-size: 1.48rem; font-weight: 700; color: var(--text); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.topbar-rotator strong { color: var(--brand); font-weight: 700; }
 @media (max-width: 720px) { .topbar-rotator { display: none; } }
 .toplinks { gap: 1.1rem; }
 .toplinks a { font-size: .92rem; font-weight: 400; }
@@ -123,6 +123,7 @@ body { font-size: 1rem; }
 .docs-home, .hero { padding: 2.2rem 0 1.6rem; }
 .eyebrow { font-size: .75rem; font-weight: 800; letter-spacing: .14em; margin: 0 0 .5rem; }
 .hero h1, .docs-home h1, .doc-header h1 { font-size: 2.5rem; line-height: 1.15; letter-spacing: -.02em; }
+.docs-home h1 strong { color: var(--brand); }
 .lead { font-size: 1.08rem; line-height: 1.6; max-width: 40rem; margin: .7rem 0 0; }
 .hero-actions { gap: .7rem; margin-top: 1.4rem; }
 .button { min-height: 0; padding: .65rem 1.3rem; border-radius: .625rem; font-size: .95rem; font-weight: 800; }
