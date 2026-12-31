@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="syi">
+  <rect width="63" height="63" x="0.5" y="0.5" rx="14" fill="#ffffff" stroke="#dfe4ea" stroke-width="1"/>
+  <text x="32" y="41" text-anchor="middle" textLength="46" lengthAdjust="spacingAndGlyphs"
+        font-family="Arial, Helvetica, sans-serif" font-size="32" font-weight="800"><tspan fill="#323232">SY</tspan><tspan fill="#0ca678">I</tspan></text>
+</svg>
