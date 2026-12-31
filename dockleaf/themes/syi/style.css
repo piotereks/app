@@ -93,6 +93,10 @@ body { font-size: 1rem; }
 .topbar { height: auto; min-height: 3.5rem; padding: .8rem 1.4rem; gap: 1.2rem; }
 .brand { font-size: 1.05rem; letter-spacing: -.02em; }
 .brand-tag { color: var(--brand); font-weight: 700; font-size: .85rem; }
+.topbar .brand-tag { color: var(--text); font-size: inherit; font-weight: inherit; letter-spacing: inherit; }
+.topbar-rotator { flex: 1; text-align: center; font-size: 1.14rem; color: var(--brand); font-weight: 700; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.topbar-rotator strong { color: var(--brand); }
+@media (max-width: 720px) { .topbar-rotator { display: none; } }
 .toplinks { gap: 1.1rem; }
 .toplinks a { font-size: .92rem; font-weight: 400; }
 .toplinks a[aria-current] { color: var(--text); font-weight: 700; }
