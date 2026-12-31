@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="syi">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="SYI">
   <rect width="64" height="64" rx="14" fill="#17375e"/>
-  <text x="32" y="41" text-anchor="middle" textLength="46" lengthAdjust="spacingAndGlyphs"
-        font-family="Arial, Helvetica, sans-serif" font-size="32" font-weight="800"><tspan fill="#f6ecd7">SY</tspan><tspan fill="#f57d1a">I</tspan></text>
+  <text x="5" y="42" font-family="Arial, Helvetica, sans-serif" font-size="28" font-weight="800" fill="#f6ecd7">SY</text>
+  <rect x="46" y="22" width="13" height="20" fill="#f57d1a"/>
 </svg>
