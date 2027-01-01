@@ -9,10 +9,24 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <title>Parking Monitor</title>
     <link rel="icon" type="image/png" href="./assets/parking_favicon.png" />
-    <script type="module" crossorigin src="/tools/free-parking/app/assets/index-NLb4WHYs.js"></script>
+    <script type="module" crossorigin src="/tools/free-parking/app/assets/index-EZ5a0RCB.js"></script>
   </head>
 
   <body>
+    <script>/* SYI theme boot: shared `syi-theme` choice (stored > legacy parking_theme > system > dark).
+       Sets body.dark + data-theme before first paint; ThemeProvider keeps them in sync. */
+      (function(){try{
+        var t=localStorage.getItem("syi-theme");
+        if(t!=="light"&&t!=="dark"){
+          var l=localStorage.getItem("parking_theme");
+          if(l!==null)localStorage.removeItem("parking_theme");
+          t=(l==="light"||l==="dark")?l:(window.matchMedia("(prefers-color-scheme: light)").matches?"light":"dark");
+        }
+        var light=t==="light";
+        if(light){document.documentElement.dataset.theme="light";}
+        document.body.classList.toggle("dark",!light);
+      }catch(e){}})();
+    </script>
     <div id="root"></div>
 
 
