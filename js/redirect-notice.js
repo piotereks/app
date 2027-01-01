@@ -11,11 +11,13 @@
   var qs = params.toString();
   history.replaceState(null, "", location.pathname + (qs ? "?" + qs : "") + location.hash);
 
+  // Show only for migration arrivals from the old domain. Any other source
+  // (e.g. parking.syi.app alias redirect) gets marker stripped, no banner.
+  if (from !== "piotereks.top") return;
+
   try {
     if (localStorage.getItem("syi-redirect-notice-dismissed") === "1") return;
   } catch (e) { /* private mode: still show banner */ }
-
-  if (!/^[a-z0-9.-]+$/i.test(from)) from = "previous address";
 
   var box = document.createElement("div");
   box.setAttribute("role", "region");
