@@ -1,0 +1,101 @@
+name: Cleanup old Pages artifacts
+
+# Every push to gh-pages (from piotereks/dev, piotereks/free-parking,
+# piotereks/audio-spectrum, ...) makes GitHub create a ~145 MB
+# `github-pages` artifact in this repo to deploy the site. It is consumed
+# by the Pages deployment within about a minute, but otherwise lives for
+# its full 1-day retention, accruing Actions storage (GB-hours) against
+# the account's 0.5 GB/month included allowance.
+#
+# This workflow deletes `github-pages` artifacts once they are older
+# than MAX_AGE_MINUTES, always keeping the newest one. It only deletes
+# Actions artifacts (ephemeral deployment snapshots) -- never files on
+# the gh-pages branch, which is the actual site content, so the deployed
+# site is unaffected. See piotereks/dev#239.
+
+on:
+  schedule:
+    - cron: '23 * * * *' # hourly, off the top of the hour
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Only report what would be deleted'
+        type: boolean
+        default: true
+      max_age_minutes:
+        description: 'Delete artifacts older than this many minutes (newest always kept)'
+        type: number
+        default: 60
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: cleanup-pages-artifacts
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete stale github-pages artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
+          MAX_AGE_MINUTES: ${{ inputs.max_age_minutes || 60 }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys, urllib.request
+          from datetime import datetime, timezone
+
+          token = os.environ["GH_TOKEN"]
+          repo = os.environ["GH_REPO"]
+          dry_run = os.environ.get("DRY_RUN", "").lower() == "true"
+          max_age = int(float(os.environ.get("MAX_AGE_MINUTES") or 60)) * 60
+          api = "https://api.github.com"
+
+          def request(method, path):
+              req = urllib.request.Request(
+                  api + path, method=method,
+                  headers={"Authorization": f"Bearer {token}",
+                           "Accept": "application/vnd.github+json",
+                           "X-GitHub-Api-Version": "2022-11-28"})
+              with urllib.request.urlopen(req) as resp:
+                  return resp.read().decode(), resp.headers.get("Link", "")
+
+          artifacts, url = [], f"/repos/{repo}/actions/artifacts?per_page=100"
+          while url:
+              body, link = request("GET", url)
+              artifacts += json.loads(body)["artifacts"]
+              url = None
+              for part in (link or "").split(","):
+                  if 'rel="next"' in part:
+                      url = part.split(";")[0].strip().strip("<>")
+
+          pages = sorted(
+              (a for a in artifacts if a["name"] == "github-pages" and not a["expired"]),
+              key=lambda a: a["created_at"], reverse=True)
+          now = datetime.now(timezone.utc)
+          print(f"{len(pages)} live github-pages artifacts; dry_run={dry_run}; max_age={max_age // 60} min")
+          failures = 0
+          for i, a in enumerate(pages):
+              created = datetime.fromisoformat(a["created_at"].replace("Z", "+00:00"))
+              age = (now - created).total_seconds()
+              if i == 0:
+                  print(f"keep  id={a['id']} created={a['created_at']} (newest)")
+                  continue
+              if age <= max_age:
+                  print(f"keep  id={a['id']} created={a['created_at']} age={age/60:.0f}min")
+                  continue
+              action = "would delete" if dry_run else "delete"
+              print(f"{action} id={a['id']} created={a['created_at']} age={age/60:.0f}min size={a['size_in_bytes']}")
+              if not dry_run:
+                  try:
+                      request("DELETE", f"/repos/{repo}/actions/artifacts/{a['id']}")
+                  except Exception as e:
+                      failures += 1
+                      print(f"  FAILED: {e}", file=sys.stderr)
+          sys.exit(1 if failures else 0)
+          PY
