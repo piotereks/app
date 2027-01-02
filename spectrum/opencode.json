@@ -1,0 +1,41 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "providers": {
+    "unorouter": {
+      "name": "UnoRouter",
+      "env": ["UNOROUTER_API_KEY"],
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "https://api.unorouter.com/v1"
+      },
+      "discovery": { "format": "openai" },
+      "models": {
+        "gpt-oss-120b:free": { "name": "GPT OSS 120B (free)" },
+        "gemini-3.6-flash:free": { "name": "Gemini 3.6 Flash (free)" },
+        "claude-haiku-5-5:free": { "name": "Claude Haiku 5.5 (free)" },
+        "glm-5.3-flash:free": { "name": "GLM 5.3 Flash (free)" },
+        "free-auto": { "name": "Free Auto (router picks free model)" }
+      }
+    }
+  },
+  "agents": {
+    "implementer": {
+      "permissions": [
+        { "action": "edit", "resource": "*", "effect": "allow" },
+        { "action": "bash", "resource": "*", "effect": "allow" }
+      ]
+    },
+    "reviewer": {
+      "permissions": [
+        { "action": "edit", "resource": "*", "effect": "deny" },
+        { "action": "bash", "resource": "*", "effect": "deny" }
+      ]
+    },
+    "triage": {
+      "permissions": [
+        { "action": "edit", "resource": "*", "effect": "deny" },
+        { "action": "bash", "resource": "*", "effect": "deny" }
+      ]
+    }
+  }
+}
