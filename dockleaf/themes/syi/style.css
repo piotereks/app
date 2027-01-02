@@ -94,6 +94,7 @@ body { font-size: 1rem; }
 .brand { font-size: 1.05rem; letter-spacing: -.02em; }
 .brand-tag { color: var(--brand); font-weight: 700; font-size: .85rem; }
 .topbar .brand-tag { color: var(--text); font-size: inherit; font-weight: inherit; letter-spacing: inherit; }
+.site-footer .brand-tag { color: var(--text); font-size: inherit; font-weight: inherit; letter-spacing: inherit; }
 .topbar-rotator { flex: 1; text-align: center; font-family: var(--font); letter-spacing: -.02em; font-size: 1.48rem; font-weight: 700; color: var(--text); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .topbar-rotator strong { color: var(--brand); font-weight: 700; }
 @media (max-width: 720px) { .topbar-rotator { display: none; } }
